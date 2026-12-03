@@ -9,8 +9,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::Duration;
 
 /// Supported local container and virtualization runtimes.
@@ -378,6 +380,7 @@ pub fn prune_container_caches(
 
 // ── Minimal HTTP/1.1 over Unix Domain Socket Client ───────────────────────────────
 
+#[cfg(unix)]
 const MAX_HTTP_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 
 fn unix_http_request(endpoint: &str, method: &str, path: &str) -> Result<(u16, String)> {
@@ -421,6 +424,7 @@ fn unix_http_request(endpoint: &str, method: &str, path: &str) -> Result<(u16, S
     }
 }
 
+#[cfg(unix)]
 fn parse_http_response(raw: &[u8]) -> Result<(u16, String)> {
     let sep = raw
         .windows(4)
@@ -452,6 +456,7 @@ fn parse_http_response(raw: &[u8]) -> Result<(u16, String)> {
     ))
 }
 
+#[cfg(any(unix, test))]
 fn decode_chunked_body(mut data: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     while !data.is_empty() {
@@ -531,12 +536,24 @@ fn scan_docker_compatible_socket(
         }
     }
 
+    // Podman's unversioned routes expose its native schemas. Versioned paths
+    // select its Docker-compatible API, including Docker-shaped disk usage.
+    let read_prefix = if provider == ContainerProviderKind::Podman {
+        "/v1.40"
+    } else {
+        ""
+    };
+
     // Check running containers & mounted images/volumes so running state is never touched
     let mut running_count = 0usize;
     let mut active_images: HashSet<String> = HashSet::new();
     let mut active_volumes: HashSet<String> = HashSet::new();
 
-    let arr = match unix_http_request(endpoint, "GET", "/containers/json?all=true") {
+    let arr = match unix_http_request(
+        endpoint,
+        "GET",
+        &format!("{read_prefix}/containers/json?all=true"),
+    ) {
         Ok((200, body)) => match serde_json::from_str::<Value>(&body) {
             Ok(Value::Array(arr)) => arr,
             _ => return offline("Invalid container state response".into()),
@@ -562,10 +579,11 @@ fn scan_docker_compatible_socket(
         }
     }
 
-    let (df_code, df_body) = match unix_http_request(endpoint, "GET", "/system/df") {
-        Ok(res) => res,
-        Err(e) => return offline(format!("Failed querying /system/df: {e}")),
-    };
+    let (df_code, df_body) =
+        match unix_http_request(endpoint, "GET", &format!("{read_prefix}/system/df")) {
+            Ok(res) => res,
+            Err(e) => return offline(format!("Failed querying /system/df: {e}")),
+        };
     if df_code >= 400 {
         return offline(format!("/system/df failed with HTTP {df_code}: {df_body}"));
     }
@@ -762,8 +780,13 @@ fn scan_docker_compatible_socket(
 
 // Docker Engine's documented build-cache ID filter is required before using
 // the bulk endpoint. Other artifact kinds always use non-forcing ID deletes.
-fn negotiated_api(endpoint: &str) -> Result<(String, bool)> {
-    let (code, body) = unix_http_request(endpoint, "GET", "/version")?;
+fn negotiated_api(endpoint: &str, provider: ContainerProviderKind) -> Result<(String, bool)> {
+    let version_path = if provider == ContainerProviderKind::Podman {
+        "/v1.40/version"
+    } else {
+        "/version"
+    };
+    let (code, body) = unix_http_request(endpoint, "GET", version_path)?;
     if code != 200 {
         bail!("API negotiation returned HTTP {code}");
     }
@@ -920,7 +943,7 @@ fn prune_docker_compatible_socket(
         report.message = "Dry-run estimates for eligible reviewed targets".into();
         return report;
     }
-    let (prefix, build_ids_supported) = match negotiated_api(endpoint) {
+    let (prefix, build_ids_supported) = match negotiated_api(endpoint, provider) {
         Ok(api) => api,
         Err(e) => {
             report.errors.push(e.to_string());
@@ -1016,7 +1039,11 @@ mod tests {
                 let mut parts = first_line.split_whitespace();
                 let method = parts.next().unwrap_or("");
                 let raw_path = parts.next().unwrap_or("");
-                let path = raw_path.strip_prefix("/v1.47").unwrap_or(raw_path);
+                let path = if raw_path.starts_with("/v1.") {
+                    &raw_path[raw_path[1..].find('/').unwrap() + 1..]
+                } else {
+                    raw_path
+                };
 
                 if path == "/version" {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ApiVersion\":\"1.47\"}");
@@ -1168,7 +1195,12 @@ mod tests {
                 let request = String::from_utf8_lossy(&bytes[..n]);
                 let line = request.lines().next().unwrap().to_owned();
                 captured.lock().unwrap().push(line.clone());
-                let path = line.split_whitespace().nth(1).unwrap();
+                let raw_path = line.split_whitespace().nth(1).unwrap();
+                let path = if raw_path.starts_with("/v1.") {
+                    &raw_path[raw_path[1..].find('/').unwrap() + 1..]
+                } else {
+                    raw_path
+                };
                 let (status, body) = if path == "/stop" {
                     stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
                     break;

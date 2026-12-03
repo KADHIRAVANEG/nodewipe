@@ -17,6 +17,7 @@ import socket
 import socketserver
 import subprocess
 import tempfile
+import tarfile
 import threading
 import uuid
 from typing import Any
@@ -33,23 +34,32 @@ class DockerConnection(http.client.HTTPConnection):
         self.sock.connect(self.socket_path)
 
 
-def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True)
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/debug/nodewipe"))
+    parser.add_argument("--engine", choices=("docker", "podman"), default="docker")
+    parser.add_argument("--socket", help="Actual engine Unix socket path")
+    parser.add_argument("--provider", choices=("docker", "podman", "colima"), default="docker")
     args = parser.parse_args()
+
+    def docker(*command: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run([args.engine, *command], check=False, capture_output=True, text=True)
+        if check and result.returncode:
+            raise RuntimeError(f"{args.engine} {' '.join(command)} failed with {result.returncode}\n{result.stdout}\n{result.stderr}")
+        return result
+
     binary = args.binary.resolve(strict=True)
-    endpoint = docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").stdout.strip()
-    endpoint = os.environ.get("DOCKER_HOST", endpoint)
+    endpoint = f"unix://{args.socket}" if args.socket else docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}").stdout.strip()
+    if args.engine == "docker" and not args.socket:
+        endpoint = os.environ.get("DOCKER_HOST", endpoint)
     if not endpoint.startswith("unix://"):
         raise RuntimeError("This test requires a local Docker Unix socket")
     socket_path = endpoint.removeprefix("unix://")
     resources: dict[str, str] = {}
     mutations: list[str] = []
     rejected: list[str] = []
+    observed: dict[str, Any] = {}
     run_id = uuid.uuid4().hex
     prefix = f"nodewipe-test-{run_id}"
 
@@ -64,7 +74,17 @@ def main() -> None:
             root = Path(directory)
             (root / "fixture").write_text(run_id)
             (root / "Dockerfile").write_text("FROM scratch\nCOPY fixture /fixture\n")
-            image = docker("build", "--quiet", "--label", f"nodewipe.test={run_id}", str(root)).stdout.strip().splitlines()[-1]
+            if args.engine == "podman":
+                # Import avoids nested build-container mounts when testing Podman in Docker.
+                archive = root / "rootfs.tar"
+                with tarfile.open(archive, "w") as tar:
+                    tar.add(root / "fixture", arcname="fixture")
+                image = docker("import", "--change", f"LABEL nodewipe.test={run_id}", str(archive)).stdout.strip().splitlines()[-1]
+                image = image.removeprefix("sha256:")
+                if len(image) == 64 and all(c in "0123456789abcdef" for c in image):
+                    image = "sha256:" + image
+            else:
+                image = docker("build", "--quiet", "--label", f"nodewipe.test={run_id}", str(root)).stdout.strip().splitlines()[-1]
             if not image.startswith("sha256:"):
                 raise RuntimeError(f"Unexpected image ID {image!r}")
             resources["image"] = image
@@ -84,6 +104,7 @@ def main() -> None:
                         status, body = request("GET", path)
                         if unversioned == "/system/df" and status == 200:
                             payload = json.loads(body)
+                            observed["df"] = payload
                             payload["Images"] = [item for item in payload.get("Images", []) if item["Id"] == resources["image"]]
                             payload["Volumes"] = [item for item in payload.get("Volumes", []) if item["Name"] in (resources["anonymous"], resources["named"])]
                             payload["BuildCache"] = []
@@ -115,13 +136,13 @@ def main() -> None:
                 server_thread = threading.Thread(target=server.serve_forever, daemon=True)
                 server_thread.start()
                 try:
-                    common = [str(binary), "--json", "containers", "prune", "--volumes", "--socket", proxy_path]
+                    common = [str(binary), "--json", "containers", "--provider", args.provider, "prune", "--volumes", "--socket", proxy_path]
                     preview = subprocess.run([*common, "--dry-run"], check=False, capture_output=True, text=True)
                     assert preview.returncode == 0, (preview.stdout, preview.stderr)
                     preview_report = json.loads(preview.stdout)[0]
                     assert mutations == [], "preview issued mutations"
                     eligible = {item["id"] for item in preview_report["targets"]}
-                    assert eligible == {resources["image"], resources["anonymous"]}, (eligible, preview_report)
+                    assert eligible == {resources["image"], resources["anonymous"]}, (eligible, preview_report, resources, observed)
                     execution = subprocess.run([*common, "--yes"], check=True, capture_output=True, text=True)
                     report = json.loads(execution.stdout)[0]
                     assert report["pruned_items"] == 2, report
@@ -133,7 +154,8 @@ def main() -> None:
                     assert docker("volume", "inspect", resources["anonymous"], check=False).returncode != 0
                     assert docker("image", "inspect", resources["image"], check=False).returncode != 0
                     print(json.dumps({
-                        "engine": docker("version", "--format", "{{.Server.Version}}").stdout.strip(),
+                        "engine": docker("info", "--format", "{{.Version.Version}}" if args.engine == "podman" else "{{.ServerVersion}}").stdout.strip(),
+                        "provider": args.provider,
                         "preview_targets": len(eligible),
                         "confirmed_removals": report["pruned_items"],
                         "reported_reclaimed_bytes": report["reclaimed_bytes"],

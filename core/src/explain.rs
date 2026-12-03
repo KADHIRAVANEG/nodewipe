@@ -98,7 +98,7 @@ pub fn analyze_artifact_rule(kind: ArtifactKind, path: &Path) -> (String, RiskLe
                 "npm"
             };
             (
-                format!("Detected as JavaScript/TypeScript dependencies ({pm_name}) because 'package.json' exists in the project root."),
+                format!("Detected as a dependency directory from the name 'node_modules' (inferred package manager {pm_name})."),
                 RiskLevel::Moderate,
                 format!("Safe to delete. Reinstalled from registry using your lockfile via '{pm_name} install'."),
             )
@@ -449,7 +449,7 @@ mod tests {
         let explanation = explain_path(&nm_dir).expect("explain");
         assert_eq!(explanation.artifact_kind, ArtifactKind::NodeModules);
         assert_eq!(explanation.risk_level, RiskLevel::Moderate);
-        assert!(explanation.match_reason.contains("package.json"));
+        assert!(explanation.match_reason.contains("name 'node_modules'"));
     }
 
     #[test]

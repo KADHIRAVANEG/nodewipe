@@ -74,16 +74,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
     }
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(&config));
 
     let profile = map_profile_arg(cli.profile);
     if let Some(prof) = profile {
@@ -820,16 +811,7 @@ fn cmd_reclaim(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
     if let Some(prof) = profile {
         for kind in ArtifactKind::ALL {
             if !prof.includes_kind(*kind) && !exclude_kinds.contains(kind) {
@@ -1598,16 +1580,7 @@ fn cmd_diff(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
 
     let opts = ScanOptions {
         root: path.to_path_buf(),
@@ -1659,16 +1632,7 @@ fn cmd_plan(
             };
 
             let mut exclude_kinds = Vec::new();
-            if let Some(defaults) = &config.default_exclude_types {
-                for value in defaults {
-                    match parse_exclude_types(std::slice::from_ref(value)) {
-                        Ok(kinds) => exclude_kinds.extend(kinds),
-                        Err(e) => {
-                            eprintln!("warning: invalid config artifact type: {e} (skipping)")
-                        }
-                    }
-                }
-            }
+            exclude_kinds.extend(configured_excludes(config));
 
             let opts = ScanOptions {
                 root: scan_root.clone(),
@@ -2375,6 +2339,17 @@ fn type_help() -> String {
         .map(|k| k.slug())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn configured_excludes(config: &nodewipe_core::Config) -> Vec<ArtifactKind> {
+    let mut kinds = Vec::new();
+    for value in config.default_exclude_types.as_deref().unwrap_or_default() {
+        match parse_exclude_types(std::slice::from_ref(value)) {
+            Ok(parsed) => kinds.extend(parsed),
+            Err(error) => eprintln!("warning: invalid config artifact type: {error} (skipping)"),
+        }
+    }
+    kinds
 }
 
 fn parse_exclude_types(raw: &[String]) -> Result<Vec<ArtifactKind>> {

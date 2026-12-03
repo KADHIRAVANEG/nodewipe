@@ -67,6 +67,7 @@ pub fn get_disk_space(path: &Path) -> std::io::Result<DiskSpaceInfo> {
 
 #[cfg(windows)]
 pub fn get_disk_space(path: &Path) -> std::io::Result<DiskSpaceInfo> {
+    use std::os::windows::ffi::OsStrExt;
     let probe_path = if path.exists() {
         path.to_path_buf()
     } else {

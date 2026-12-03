@@ -64,7 +64,13 @@ fn cli_plan_rules_and_invalid_defaults() {
     std::fs::write(root.join("package.json"), "{}").unwrap();
     std::fs::write(
         root.join("config.toml"),
-        "default_exclude_types = [\"invalid-kind\"]\ndefault_delete_mode = \"permanent\"\n",
+        "default_exclude_types = [\"invalid-kind\", \"rust_target\"]\ndefault_delete_mode = \"permanent\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("target")).unwrap();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
     for args in [
@@ -103,6 +109,13 @@ fn cli_plan_rules_and_invalid_defaults() {
             serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
         }
     }
+    let plan: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("plan.json")).unwrap()).unwrap();
+    assert_eq!(
+        plan["items"].as_array().unwrap().len(),
+        1,
+        "valid exclusions survive invalid config entries"
+    );
     assert!(root.join("node_modules").exists());
 }
 
