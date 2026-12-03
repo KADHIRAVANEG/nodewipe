@@ -882,10 +882,20 @@ pub fn is_pid_alive(pid: u32) -> bool {
             .output()
             .is_ok_and(|o| o.status.success())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = pid;
-        false
+        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if !handle.is_null() {
+            unsafe { CloseHandle(handle) };
+            true
+        } else {
+            // If inspection is denied, retain the cache as potentially active.
+            (unsafe { GetLastError() }) == ERROR_ACCESS_DENIED
+        }
     }
 }
 
@@ -1581,9 +1591,12 @@ packages:
             .resolved_member_dirs
             .iter()
             .filter_map(|p| {
-                p.strip_prefix(root.canonicalize().unwrap())
-                    .ok()
-                    .map(|r| r.to_string_lossy().to_string())
+                p.strip_prefix(root.canonicalize().unwrap()).ok().map(|r| {
+                    r.iter()
+                        .map(|part| part.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
             })
             .collect();
 
