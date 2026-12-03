@@ -1,6 +1,6 @@
 [package]
 name = "nodewipe-core"
-description = "Core engine for nodewipe — High-speed parallel scanner and safe excision engine across 39+ dev ecosystems"
+description = "Core engine for nodewipe — High-speed parallel scanner and safe excision engine across 39+ artifact kinds across 25+ language and toolchain ecosystems"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -127,7 +127,7 @@ pub fn get_disk_space(_path: &Path) -> std::io::Result<DiskSpaceInfo> {
 /// Check if a process identified by PID is currently alive on the system.
 #[cfg(unix)]
 pub fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
     let res = unsafe { libc::kill(pid as libc::pid_t, 0) };
@@ -140,7 +140,7 @@ pub fn is_pid_alive(pid: u32) -> bool {
 
 #[cfg(windows)]
 pub fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
     if let Ok(output) = std::process::Command::new("tasklist")
@@ -162,7 +162,7 @@ pub fn is_pid_alive(_pid: u32) -> bool {
 /// Send a graceful termination signal (SIGTERM on Unix, taskkill on Windows).
 #[cfg(unix)]
 pub fn terminate_process(pid: u32) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
     let res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
@@ -171,7 +171,7 @@ pub fn terminate_process(pid: u32) -> bool {
 
 #[cfg(windows)]
 pub fn terminate_process(pid: u32) -> bool {
-    if pid == 0 {
+    if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
     std::process::Command::new("taskkill")
@@ -184,6 +184,99 @@ pub fn terminate_process(pid: u32) -> bool {
 #[cfg(not(any(unix, windows)))]
 pub fn terminate_process(_pid: u32) -> bool {
     false
+}
+
+#[cfg(target_os = "linux")]
+fn process_identity(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let started = fields.get(19)?;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    Some(format!("{pid} {started} {}", exe.display()))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_identity(pid: u32) -> Option<String> {
+    let output = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart=,comm="])
+        .output()
+        .ok()?;
+    let value = String::from_utf8(output.stdout).ok()?;
+    (output.status.success() && !value.trim().is_empty()).then(|| format!("{pid} {value}"))
+}
+
+#[cfg(windows)]
+fn process_identity(pid: u32) -> Option<String> {
+    let script = format!(
+        "$p = Get-Process -Id {pid} -ErrorAction Stop; Write-Output ($p.Id.ToString() + ' ' + $p.StartTime.ToUniversalTime().Ticks.ToString() + ' ' + $p.Path)"
+    );
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    let value = String::from_utf8(output.stdout).ok()?;
+    (output.status.success() && !value.trim().is_empty()).then_some(value)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn process_identity(_pid: u32) -> Option<String> {
+    None
+}
+
+/// Checks the identity recorded when the daemon started. Legacy PID files require restarting the daemon.
+pub fn daemon_identity_matches(pid_path: &Path, pid: u32) -> bool {
+    let expected = std::fs::read_to_string(pid_path.with_extension("identity")).ok();
+    expected.is_some() && expected == process_identity(pid)
+}
+
+/// Stops only the daemon whose process identity was recorded at startup.
+pub fn terminate_daemon(pid_path: &Path) -> bool {
+    let Some(pid) = read_pid(pid_path) else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+        if fd < 0 {
+            return false;
+        }
+        let handle = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        if !daemon_identity_matches(pid_path, pid) {
+            return false;
+        }
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                handle.as_raw_fd(),
+                libc::SIGTERM,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            ) == 0
+        }
+    }
+    #[cfg(windows)]
+    {
+        let Ok(expected) = std::fs::read_to_string(pid_path.with_extension("identity")) else {
+            return false;
+        };
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; $p = Get-Process -Id {pid}; $null = $p.Handle; $identity = $p.Id.ToString() + ' ' + $p.StartTime.ToUniversalTime().Ticks.ToString() + ' ' + $p.Path; if ($identity.Trim() -ne $env:NODEWIPE_EXPECTED_PROCESS_IDENTITY.Trim()) {{ exit 1 }}; $p.Kill()"
+        );
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .env("NODEWIPE_EXPECTED_PROCESS_IDENTITY", expected)
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        daemon_identity_matches(pid_path, pid) && terminate_process(pid)
+    }
 }
 
 /// Default path for the daemon PID file (~/.config/nodewipe/daemon.pid).
@@ -206,7 +299,10 @@ pub fn read_pid(pid_path: &Path) -> Option<u32> {
         return None;
     }
     let text = std::fs::read_to_string(pid_path).ok()?;
-    text.trim().parse::<u32>().ok()
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|p| *p > 0 && *p <= i32::MAX as u32)
 }
 
 /// Write PID to file, creating parent directories if needed.
@@ -214,11 +310,24 @@ pub fn write_pid(pid_path: &Path, pid: u32) -> std::io::Result<()> {
     if let Some(parent) = pid_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    if pid == 0 || pid > i32::MAX as u32 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid PID",
+        ));
+    }
+    // Record start time and executable separately so a stale numeric PID cannot authorize a signal.
+    if let Some(identity) = process_identity(pid) {
+        std::fs::write(pid_path.with_extension("identity"), identity)?;
+    } else {
+        let _ = std::fs::remove_file(pid_path.with_extension("identity"));
+    }
     std::fs::write(pid_path, format!("{pid}\n"))
 }
 
 /// Remove PID file if it exists.
 pub fn remove_pid(pid_path: &Path) -> std::io::Result<()> {
+    let _ = std::fs::remove_file(pid_path.with_extension("identity"));
     if pid_path.exists() {
         std::fs::remove_file(pid_path)?;
     }
@@ -324,7 +433,8 @@ impl DaemonStatusInfo {
 /// Inspect the live status of the daemon from its PID and status files.
 pub fn check_daemon_status(config: &DaemonConfig) -> DaemonStatusInfo {
     let pid_opt = read_pid(&config.pid_file);
-    let is_alive = pid_opt.map(is_pid_alive).unwrap_or(false);
+    let is_alive = pid_opt
+        .is_some_and(|pid| is_pid_alive(pid) && daemon_identity_matches(&config.pid_file, pid));
     let is_stale_pid = pid_opt.is_some() && !is_alive;
 
     let mut info = if let Ok(content) = std::fs::read_to_string(&config.status_file) {
@@ -1068,5 +1178,43 @@ mod tests {
         assert!(parsed.is_alive);
         assert_eq!(parsed.watch_paths, vec![PathBuf::from("/test/path")]);
         assert_eq!(parsed.last_reclaimable_bytes, 42_000_000);
+    }
+    #[test]
+    fn test_pid_range_and_daemon_identity_are_required() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("daemon.pid");
+        for pid in [0, i32::MAX as u32 + 1, u32::MAX] {
+            assert!(!is_pid_alive(pid));
+            assert!(!terminate_process(pid));
+            std::fs::write(&path, pid.to_string()).unwrap();
+            assert_eq!(read_pid(&path), None);
+        }
+        let pid = std::process::id();
+        write_pid(&path, pid).unwrap();
+        assert!(daemon_identity_matches(&path, pid));
+        std::fs::write(path.with_extension("identity"), "stale-process").unwrap();
+        assert!(!daemon_identity_matches(&path, pid));
+        assert!(!terminate_daemon(&path));
+        assert!(is_pid_alive(pid));
+        std::fs::remove_file(path.with_extension("identity")).unwrap();
+        assert!(!terminate_daemon(&path));
+    }
+    #[test]
+    #[cfg(unix)]
+    fn test_verified_daemon_process_can_be_stopped() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("daemon.pid");
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        write_pid(&path, child.id()).unwrap();
+        let stopped = terminate_daemon(&path);
+        if !stopped {
+            let _ = child.kill();
+        }
+        let status = child.wait().unwrap();
+        assert!(stopped, "a recorded live process should be stopped");
+        assert!(!status.success());
     }
 }

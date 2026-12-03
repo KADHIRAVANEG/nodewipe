@@ -1,6 +1,149 @@
 use std::process::Command;
 use tempfile::TempDir;
 
+fn isolated_command(root: &std::path::Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nodewipe"));
+    cmd.current_dir(root)
+        .env("NODEWIPE_CONFIG_FILE", root.join("config.toml"))
+        .env("NODEWIPE_PINNED_FILE", root.join("pins.json"))
+        .env("NODEWIPE_IGNORE_FILE", root.join("global.ignore"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"));
+    cmd
+}
+
+#[test]
+fn cli_ignore_commands_roundtrip() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let artifact = root.join("project/node_modules");
+    std::fs::create_dir_all(&artifact).unwrap();
+    std::fs::write(root.join("project/package.json"), "{}").unwrap();
+    let add = isolated_command(root)
+        .args(["ignore", "add"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(
+        add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&add.stderr)
+    );
+    let list = isolated_command(root)
+        .args(["ignore", "list"])
+        .output()
+        .unwrap();
+    assert!(list.status.success());
+    assert!(String::from_utf8_lossy(&list.stdout).contains("node_modules"));
+    let scan = isolated_command(root)
+        .args(["scan", ".", "--json", "--no-git"])
+        .output()
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert!(scan.status.success());
+    assert!(data["entries"].as_array().unwrap().is_empty());
+    let remove = isolated_command(root)
+        .args(["ignore", "remove"])
+        .arg(artifact.canonicalize().unwrap())
+        .output()
+        .unwrap();
+    assert!(remove.status.success());
+    let scan = isolated_command(root)
+        .args(["scan", ".", "--json", "--no-git"])
+        .output()
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    assert_eq!(data["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn cli_plan_rules_and_invalid_defaults() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("node_modules")).unwrap();
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    std::fs::write(
+        root.join("config.toml"),
+        "default_exclude_types = [\"invalid-kind\"]\ndefault_delete_mode = \"permanent\"\n",
+    )
+    .unwrap();
+    for args in [
+        vec!["types"],
+        vec!["stats", "--json"],
+        vec![
+            "scan",
+            ".",
+            "--save-snapshot",
+            "baseline.json",
+            "--json",
+            "--no-git",
+        ],
+        vec!["diff", "baseline.json", "--path", ".", "--json", "--no-git"],
+        vec![
+            "plan",
+            "create",
+            ".",
+            "--output",
+            "plan.json",
+            "--json",
+            "--no-git",
+        ],
+        vec!["plan", "view", "plan.json", "--json"],
+        vec!["plan", "apply", "plan.json", "--dry-run", "--json"],
+        vec!["rules", "init", "--output", "rules.toml"],
+        vec!["rules", "check", "rules.toml", "--json"],
+    ] {
+        let output = isolated_command(root).args(&args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if args.contains(&"--json") {
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap();
+        }
+    }
+    assert!(root.join("node_modules").exists());
+}
+
+#[test]
+fn cli_delete_preview_rejects_protected_targets_and_explains_recovery() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let artifact = root.join("node_modules");
+    std::fs::create_dir(&artifact).unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    for (path, eligible) in [("node_modules", true), ("src", false), ("missing", false)] {
+        let output = isolated_command(root)
+            .args(["delete", path, "--dry-run", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), eligible);
+        let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(data[0]["eligible"], eligible);
+    }
+    let output = isolated_command(root)
+        .args(["delete", "node_modules", "--dry-run", "--mode", "permanent"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Permanent deletion has no backup"));
+    assert!(
+        isolated_command(root)
+            .args(["pin", "add", "node_modules"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let output = isolated_command(root)
+        .args(["delete", "node_modules", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(artifact.exists());
+}
+
 #[test]
 fn test_cli_man_command_outputs_roff() {
     let output = Command::new(env!("CARGO_BIN_EXE_nodewipe"))
@@ -368,6 +511,26 @@ fn test_cli_containers_scan_and_prune_offline_graceful() {
         .output()
         .expect("nodewipe containers prune --dry-run");
     assert!(dry.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(report[0]["available"], false);
+    assert_eq!(report[0]["pruned_items"], 0);
+    assert_eq!(report[0]["reclaimed_bytes"], 0);
+    assert!(!report[0]["errors"].as_array().unwrap().is_empty());
+
+    let execution = Command::new(env!("CARGO_BIN_EXE_nodewipe"))
+        .args([
+            "containers",
+            "prune",
+            "--yes",
+            "--socket",
+            bogus_sock.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!execution.status.success());
+    let failed: serde_json::Value = serde_json::from_slice(&execution.stdout).unwrap();
+    assert_eq!(failed[0]["pruned_items"], 0);
 }
 
 #[test]

@@ -466,6 +466,11 @@ pub fn reflink_dir(src: &Path, dst: &Path) -> Result<ReflinkDirStats> {
         )
     })?;
 
+    reflink_dir_into(src, dst)
+}
+
+/// Copies into a destination directory exclusively reserved by the caller.
+pub(crate) fn reflink_dir_into(src: &Path, dst: &Path) -> Result<ReflinkDirStats> {
     let mut dirs_created = 0usize;
     let mut file_pairs: Vec<(PathBuf, PathBuf, u64)> = Vec::new();
     collect_snapshot_plan(src, src, dst, &mut dirs_created, &mut file_pairs)?;

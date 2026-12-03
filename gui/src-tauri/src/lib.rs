@@ -1,5 +1,5 @@
 use nodewipe_core::daemon::{
-    DaemonConfig, check_daemon_status, read_pid, remove_pid, terminate_process,
+    DaemonConfig, check_daemon_status, read_pid, remove_pid, terminate_daemon,
 };
 use nodewipe_core::history::{
     daily_totals, format_date, monthly_totals, now_unix, stats_by_ecosystem, weekly_totals,
@@ -135,6 +135,23 @@ struct DeleteOutcome {
     freed_bytes: u64,
     archive_path: Option<String>,
     error: Option<String>,
+}
+
+#[tauri::command]
+fn cleanup_preview_command(paths: Vec<String>, mode: String) -> Result<Vec<Vec<String>>, String> {
+    let mode = match mode.as_str() {
+        "trash" => DeleteMode::Trash,
+        "archive" => DeleteMode::Archive,
+        "permanent" => DeleteMode::Permanent,
+        other => return Err(format!("unknown delete mode: {other}")),
+    };
+    paths
+        .iter()
+        .map(|raw| {
+            let path = validate_ipc_path(raw)?;
+            nodewipe_core::explain::cleanup_guidance(&path, mode).map_err(|e| e.to_string())
+        })
+        .collect()
 }
 
 #[tauri::command]
@@ -309,7 +326,11 @@ fn daemon_toggle_command() -> Result<serde_json::Value, String> {
     let status = check_daemon_status(&cfg);
     if status.is_alive {
         if let Some(pid) = read_pid(&cfg.pid_file) {
-            let _ = terminate_process(pid);
+            if !terminate_daemon(&cfg.pid_file) {
+                return Err(format!(
+                    "refusing to stop PID {pid}: daemon identity could not be verified"
+                ));
+            }
             for _ in 0..20 {
                 if !nodewipe_core::daemon::is_pid_alive(pid) {
                     break;
@@ -429,6 +450,7 @@ pub fn run() {
             scan_command,
             scan_grouped_command,
             delete_command,
+            cleanup_preview_command,
             find_archives_command,
             restore_command,
             home_dir_command,
@@ -446,6 +468,30 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleanup_preview_requires_eligible_paths_and_explains_each_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let artifact = dir.path().join("node_modules");
+        std::fs::create_dir(&artifact).unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        let path = artifact.display().to_string();
+        for (mode, recovery) in [
+            ("trash", "OS trash"),
+            ("archive", "nodewipe restore"),
+            ("permanent", "no backup"),
+        ] {
+            let lines = cleanup_preview_command(vec![path.clone()], mode.into()).unwrap();
+            assert!(lines[0].iter().any(|line| line.contains(recovery)));
+            assert!(lines[0].iter().any(|line| line.contains("Detected")));
+        }
+        assert!(
+            cleanup_preview_command(vec![dir.path().display().to_string()], "trash".into())
+                .is_err()
+        );
+        assert!(cleanup_preview_command(vec![path], "invalid-mode".into()).is_err());
+        assert!(artifact.exists());
+    }
 
     #[test]
     fn test_validate_ipc_path_rejects_empty_and_nul() {

@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use nodewipe_core::daemon::{
     DaemonConfig, DaemonRunner, check_daemon_status, evaluate_disk_pressure, format_bytes,
-    install_daemon_service, is_pid_alive, read_pid, remove_pid, terminate_process,
+    install_daemon_service, is_pid_alive, read_pid, remove_pid, terminate_daemon,
     uninstall_daemon_service,
 };
 use std::path::PathBuf;
@@ -68,7 +68,9 @@ fn handle_start(
 
     // Check existing PID
     if let Some(existing_pid) = read_pid(&config.pid_file) {
-        if is_pid_alive(existing_pid) {
+        if is_pid_alive(existing_pid)
+            && nodewipe_core::daemon::daemon_identity_matches(&config.pid_file, existing_pid)
+        {
             println!(
                 "nodewipe daemon is already running (PID {}). Use 'nodewipe daemon status' or 'nodewipe daemon stop'.",
                 existing_pid
@@ -76,7 +78,7 @@ fn handle_start(
             return Ok(ExitCode::SUCCESS);
         } else {
             println!(
-                "Cleaning up stale daemon PID file (PID {} was not running).",
+                "Cleaning up stale daemon PID file (PID {} has no matching daemon identity).",
                 existing_pid
             );
             let _ = remove_pid(&config.pid_file);
@@ -168,7 +170,11 @@ fn handle_stop() -> Result<ExitCode> {
         Some(pid) => {
             if is_pid_alive(pid) {
                 print!("Stopping nodewipe daemon (PID {})... ", pid);
-                let _ = terminate_process(pid);
+                if !terminate_daemon(&config.pid_file) {
+                    anyhow::bail!(
+                        "refusing to stop PID {pid}: daemon identity could not be verified"
+                    );
+                }
 
                 // Wait up to 5 seconds for termination
                 let mut stopped = false;

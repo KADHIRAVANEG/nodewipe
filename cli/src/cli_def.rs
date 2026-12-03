@@ -434,6 +434,10 @@ pub enum Command {
         #[arg(long)]
         prune_caches: bool,
 
+        /// Explicitly approve a custom cache root for pruning (repeatable).
+        #[arg(long = "cache-root", value_name = "PATH", requires = "prune_caches")]
+        cache_roots: Vec<PathBuf>,
+
         /// Maximum cache age in days to retain when --prune-caches is set.
         #[arg(long, default_value_t = 14, value_name = "DAYS")]
         max_age: u64,
@@ -621,8 +625,12 @@ pub enum ContainersAction {
         #[arg(long)]
         all: bool,
 
-        /// Allow pruning unattached named persistent volumes.
+        /// Explicitly approve deletion of unattached anonymous volumes.
         #[arg(long)]
+        volumes: bool,
+
+        /// Allow pruning unattached named persistent volumes (requires --volumes).
+        #[arg(long, requires = "volumes")]
         force_all: bool,
 
         /// Skip confirmation prompt for non-interactive pruning.
@@ -950,4 +958,28 @@ pub enum IgnoreCommand {
         #[arg(value_name = "PATTERN")]
         pattern: String,
     },
+}
+
+#[cfg(test)]
+mod container_safety_tests {
+    use super::*;
+
+    #[test]
+    fn persistent_volumes_require_explicit_volume_approval() {
+        assert!(
+            Cli::try_parse_from(["nodewipe", "containers", "prune", "--force-all", "--yes"])
+                .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "nodewipe",
+                "containers",
+                "prune",
+                "--force-all",
+                "--volumes",
+                "--yes"
+            ])
+            .is_ok()
+        );
+    }
 }

@@ -384,8 +384,7 @@ function selectedEntryObjects() {
   return visible.filter((e) => selected.has(keyFor(e)));
 }
 
-async function performDelete(mode) {
-  const targets = selectedEntryObjects();
+async function performDelete(mode, targets = selectedEntryObjects()) {
   if (targets.length === 0) return;
 
   const paths = targets.map((e) => e.path);
@@ -415,51 +414,38 @@ async function performDelete(mode) {
   }
 }
 
-function riskyNotesFor(targets) {
-  const seen = new Set();
-  const notes = [];
-  for (const e of targets) {
-    const note = KIND_RISK_NOTES[e.kind];
-    if (note && !seen.has(e.kind)) {
-      seen.add(e.kind);
-      notes.push(`${KIND_LABELS[e.kind] || e.kind}: ${note}`);
-    }
-  }
-  return notes;
-}
-
 let pendingMode = null;
+let pendingTargets = [];
+let previewGeneration = 0;
 
-function requestDelete(mode) {
-  const targets = selectedEntryObjects();
+async function requestDelete(mode) {
+  const targets = selectedEntryObjects().map((entry) => ({ ...entry }));
   if (targets.length === 0) return;
-  const risky = riskyNotesFor(targets);
-  const targetPreview = targets.map((t) => ` • ${t.path}`).slice(0, 5).join("\n") + (targets.length > 5 ? `\n ... and ${targets.length - 5} more` : "");
-
-  if (mode === "permanent") {
-    pendingMode = "permanent";
-    const count = targets.length;
-    let body = `Permanently delete ${count} visible folder${count === 1 ? "" : "s"}? This cannot be undone.\n\nTarget paths:\n${targetPreview}`;
-    if (risky.length) body += `\n\n⚠ ${risky.join("\n\n⚠ ")}`;
-    modalBody.textContent = body;
-    modalConfirm.textContent = "Delete permanently";
-    modalBackdrop.classList.remove("hidden");
-    return;
-  }
-
-  if (risky.length) {
+  closeModal();
+  const generation = previewGeneration;
+  try {
+    const guidance = await invoke("cleanup_preview_command", {
+      paths: targets.map((entry) => entry.path), mode,
+    });
+    if (generation !== previewGeneration) return;
     pendingMode = mode;
-    const label = mode === "trash" ? "move to trash" : "archive then delete";
-    modalBody.textContent = `⚠ ${risky.join("\n\n⚠ ")}\n\nTarget paths:\n${targetPreview}\n\nProceed to ${label}?`;
-    modalConfirm.textContent = mode === "trash" ? "Move to trash" : "Archive then delete";
+    pendingTargets = targets;
+    modalBody.textContent = guidance.map((lines) => lines.join("\n")).join("\n\n");
+    modalConfirm.textContent = {
+      permanent: "Delete permanently", trash: "Move to trash", archive: "Archive then delete",
+    }[mode];
     modalBackdrop.classList.remove("hidden");
-    return;
+  } catch (error) {
+    if (generation === previewGeneration) showToast(`Cannot delete selection: ${error}`, "error");
   }
-
-  performDelete(mode);
 }
 
-function closeModal() { modalBackdrop.classList.add("hidden"); }
+function closeModal() {
+  previewGeneration += 1;
+  modalBackdrop.classList.add("hidden");
+  pendingMode = null;
+  pendingTargets = [];
+}
 
 // ── Doctor tab ────────────────────────────────────────────────────────────────
 
@@ -805,8 +791,9 @@ permanentBtn.addEventListener("click", () => requestDelete("permanent"));
 modalCancel.addEventListener("click", closeModal);
 modalConfirm.addEventListener("click", () => {
   const mode = pendingMode;
+  const targets = pendingTargets;
   closeModal();
-  if (mode) performDelete(mode);
+  if (mode) performDelete(mode, targets);
 });
 modalBackdrop.addEventListener("click", (e) => { if (e.target === modalBackdrop) closeModal(); });
 

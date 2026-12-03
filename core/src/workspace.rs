@@ -1,6 +1,6 @@
 use crate::model::{ArtifactKind, Entry, WorkspaceGroup};
 use crate::pin::{is_path_pinned_with_list, load_pinned_projects};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -1021,15 +1021,28 @@ fn entry_size(path: &Path) -> u64 {
     summarize_cache_dir(path).1
 }
 
+fn safe_discovered_cache(root: &Path, path: &Path) -> bool {
+    path.canonicalize().is_ok_and(|canonical| {
+        canonical != root && canonical.starts_with(root) && canonical == path
+    })
+}
+
+fn approved_task_cache(root: &Path, path: &Path, conventional: &str, approved: &[PathBuf]) -> bool {
+    if !safe_discovered_cache(root, path) {
+        return false;
+    }
+    path.starts_with(root.join(conventional))
+        || approved
+            .iter()
+            .any(|p| p.canonicalize().is_ok_and(|p| p == path))
+}
+
 /// Performs surgical, age-filtered, and daemon-lock-aware pruning across Turborepo, Nx,
 /// Gradle, and Bazel caches discovered under `opts.root` (and optional global/extra roots).
 pub fn prune_monorepo_caches(opts: &CachePruneOptions) -> Result<CachePruneReport> {
     let now = SystemTime::now();
     let pinned = load_pinned_projects();
-    let canonical_root = opts
-        .root
-        .canonicalize()
-        .unwrap_or_else(|_| opts.root.clone());
+    let canonical_root = opts.root.canonicalize().context("invalid workspace root")?;
 
     let mut targets: Vec<(CacheKind, PathBuf)> = Vec::new();
     let manifest = parse_workspace_manifest(&canonical_root);
@@ -1045,7 +1058,9 @@ pub fn prune_monorepo_caches(opts: &CachePruneOptions) -> Result<CachePruneRepor
             } else {
                 p
             };
-            targets.push((CacheKind::TurboCache, sub));
+            if approved_task_cache(&canonical_root, &sub, ".turbo", &opts.extra_cache_roots) {
+                targets.push((CacheKind::TurboCache, sub));
+            }
         }
         if let Some(ref nc) = m.nx_cache_dir {
             let p = canonical_root.join(nc);
@@ -1054,25 +1069,33 @@ pub fn prune_monorepo_caches(opts: &CachePruneOptions) -> Result<CachePruneRepor
             } else {
                 p
             };
-            targets.push((CacheKind::NxCache, sub));
+            if approved_task_cache(&canonical_root, &sub, ".nx", &opts.extra_cache_roots) {
+                targets.push((CacheKind::NxCache, sub));
+            }
         }
     }
 
     for base in search_bases {
+        let Ok(base) = base.canonicalize() else {
+            continue;
+        };
+        if !base.starts_with(&canonical_root) {
+            continue;
+        }
         let turbo_cache = base.join(".turbo").join("cache");
-        if turbo_cache.is_dir() {
+        if turbo_cache.is_dir() && safe_discovered_cache(&canonical_root, &turbo_cache) {
             targets.push((CacheKind::TurboCache, turbo_cache));
         }
         let nx_cache = base.join(".nx").join("cache");
-        if nx_cache.is_dir() {
+        if nx_cache.is_dir() && safe_discovered_cache(&canonical_root, &nx_cache) {
             targets.push((CacheKind::NxCache, nx_cache));
         }
         let local_gradle = base.join(".gradle").join("caches");
-        if local_gradle.is_dir() {
+        if local_gradle.is_dir() && safe_discovered_cache(&canonical_root, &local_gradle) {
             targets.push((CacheKind::GradleCache, local_gradle));
         }
         let local_bazel = base.join("bazel-cache");
-        if local_bazel.is_dir() {
+        if local_bazel.is_dir() && safe_discovered_cache(&canonical_root, &local_bazel) {
             targets.push((CacheKind::BazelCache, local_bazel));
         }
     }
@@ -1101,7 +1124,25 @@ pub fn prune_monorepo_caches(opts: &CachePruneOptions) -> Result<CachePruneRepor
             .unwrap_or("")
             .to_ascii_lowercase();
         let path_str = extra.to_string_lossy().to_ascii_lowercase();
-        let kind = if path_str.contains("gradle") || name.contains("gradle") {
+        let manifest_kind = manifest.as_ref().and_then(|m| {
+            [
+                (CacheKind::TurboCache, m.turbo_cache_dir.as_ref()),
+                (CacheKind::NxCache, m.nx_cache_dir.as_ref()),
+            ]
+            .into_iter()
+            .find_map(|(kind, rel)| {
+                let configured = canonical_root.join(rel?);
+                let configured = if configured.join("cache").is_dir() {
+                    configured.join("cache")
+                } else {
+                    configured
+                };
+                (configured.canonicalize().ok()? == extra.canonicalize().ok()?).then_some(kind)
+            })
+        });
+        let kind = if let Some(kind) = manifest_kind {
+            kind
+        } else if path_str.contains("gradle") || name.contains("gradle") {
             CacheKind::GradleCache
         } else if path_str.contains("bazel") || extra.join("server").exists() {
             CacheKind::BazelCache
@@ -1672,5 +1713,50 @@ packages:
             !ob_dead.exists(),
             "stale dead Bazel output_base should be pruned"
         );
+    }
+    #[test]
+    fn test_repository_cache_settings_require_explicit_approval() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write(root.join("turbo.json"), r#"{"cacheDir":"source"}"#).unwrap();
+        create_dir_all(root.join("source")).unwrap();
+        let data = root.join("source/important.rs");
+        write(&data, "valuable source").unwrap();
+        let opts = CachePruneOptions {
+            root: root.to_path_buf(),
+            max_age_days: 0,
+            dry_run: false,
+            ..Default::default()
+        };
+        let report = prune_monorepo_caches(&opts).unwrap();
+        assert!(report.items.is_empty());
+        assert!(data.exists());
+        let mut approved = opts;
+        approved.extra_cache_roots.push(root.join("source"));
+        let report = prune_monorepo_caches(&approved).unwrap();
+        assert_eq!(report.pruned_count, 1);
+        assert!(!data.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_cache_symlink_escape_preserves_external_files() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("workspace");
+        let outside = tmp.path().join("outside");
+        create_dir_all(&root).unwrap();
+        create_dir_all(outside.join("cache")).unwrap();
+        write(outside.join("cache/valuable"), "preserve").unwrap();
+        write(root.join("turbo.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join(".turbo")).unwrap();
+        let report = prune_monorepo_caches(&CachePruneOptions {
+            root,
+            max_age_days: 0,
+            dry_run: false,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(report.items.is_empty());
+        assert!(outside.join("cache/valuable").exists());
     }
 }

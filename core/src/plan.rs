@@ -173,7 +173,7 @@ pub fn apply_cleanup_plan(
             }
         });
 
-        if !item_canonical.starts_with(&root_canonical) {
+        if item_canonical == root_canonical || !item_canonical.starts_with(&root_canonical) {
             skipped.push((
                 item.path.clone(),
                 format!(
@@ -187,6 +187,11 @@ pub fn apply_cleanup_plan(
 
         if crate::pin::is_path_pinned(&item.path) {
             skipped.push((item.path.clone(), "path is pinned and protected".into()));
+            continue;
+        }
+
+        if let Err(error) = crate::deleter::validate_delete(&item.path, mode) {
+            skipped.push((item.path.clone(), error.to_string()));
             continue;
         }
 
@@ -220,6 +225,41 @@ mod tests {
     use super::*;
     use crate::model::ArtifactKind;
     use tempfile::TempDir;
+
+    #[test]
+    fn plan_preview_and_execution_reject_non_artifacts_and_plan_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("node_modules");
+        let source = root.join("src");
+        fs::create_dir_all(&source).unwrap();
+        let items = [&root, &source]
+            .into_iter()
+            .map(|path| PlanItem {
+                path: path.to_path_buf(),
+                kind: "node_modules".into(),
+                size_bytes: 100,
+                formatted_size: "100 B".into(),
+                risk_level: "low".into(),
+                recovery_command: None,
+            })
+            .collect();
+        let plan = CleanupPlan {
+            version: 1,
+            created_at_secs: 0,
+            root: root.clone(),
+            profile: None,
+            total_proposed_bytes: 200,
+            formatted_total: "200 B".into(),
+            items,
+        };
+        for dry_run in [true, false] {
+            let report = apply_cleanup_plan(&plan, DeleteMode::Permanent, dry_run).unwrap();
+            assert_eq!(report.applied_count, 0);
+            assert_eq!(report.freed_bytes, 0);
+            assert_eq!(report.skipped.len(), 2);
+            assert!(source.exists());
+        }
+    }
 
     #[test]
     fn test_plan_create_save_load_lifecycle() {

@@ -15,6 +15,13 @@ pub struct IgnoredPattern {
     pub source: IgnoreSource,
 }
 
+fn global_ignore_path() -> Option<PathBuf> {
+    std::env::var_os("NODEWIPE_IGNORE_FILE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|home| home.join(".nodewipeignore")))
+}
+
 fn add_ignore_file_to_builder(builder: &mut GitignoreBuilder, file: &Path, root: &Path) {
     if let Ok(content) = std::fs::read_to_string(file) {
         let root_canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -48,11 +55,10 @@ fn add_ignore_file_to_builder(builder: &mut GitignoreBuilder, file: &Path, root:
 pub fn load_patterns(root: &Path) -> Gitignore {
     let mut builder = GitignoreBuilder::new(root);
 
-    if let Some(home) = dirs::home_dir() {
-        let global_ignore = home.join(".nodewipeignore");
-        if global_ignore.exists() {
-            add_ignore_file_to_builder(&mut builder, &global_ignore, root);
-        }
+    if let Some(global_ignore) = global_ignore_path()
+        && global_ignore.exists()
+    {
+        add_ignore_file_to_builder(&mut builder, &global_ignore, root);
     }
 
     let local_ignore = root.join(".nodewipeignore");
@@ -114,8 +120,8 @@ pub fn add_ignored_pattern_to_file(ignore_file: &Path, target: &Path) -> Result<
 /// Adds a path to the global ~/.nodewipeignore file safely.
 /// Returns an error if the path points to root or is invalid.
 pub fn add_ignored_pattern(target: &Path) -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or_else(|| "Cannot find user home directory".to_string())?;
-    let global_ignore = home.join(".nodewipeignore");
+    let global_ignore =
+        global_ignore_path().ok_or_else(|| "Cannot find user ignore file".to_string())?;
     add_ignored_pattern_to_file(&global_ignore, target)
 }
 
@@ -140,17 +146,16 @@ pub fn list_ignored_patterns_from_file(ignore_file: &Path) -> Vec<IgnoredPattern
 pub fn list_ignored_patterns(root: &Path) -> Vec<IgnoredPattern> {
     let mut results = Vec::new();
 
-    if let Some(home) = dirs::home_dir() {
-        let global_ignore = home.join(".nodewipeignore");
-        if let Ok(content) = std::fs::read_to_string(&global_ignore) {
-            for line in content.lines() {
-                let trimmed = line.trim();
-                if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                    results.push(IgnoredPattern {
-                        pattern: trimmed.to_string(),
-                        source: IgnoreSource::Global,
-                    });
-                }
+    if let Some(global_ignore) = global_ignore_path()
+        && let Ok(content) = std::fs::read_to_string(&global_ignore)
+    {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                results.push(IgnoredPattern {
+                    pattern: trimmed.to_string(),
+                    source: IgnoreSource::Global,
+                });
             }
         }
     }
@@ -211,11 +216,11 @@ pub fn remove_ignored_pattern_from_root(root: &Path, pattern: &str) -> Result<bo
         removed = true;
     }
 
-    if let Some(home) = dirs::home_dir() {
-        let global_ignore = home.join(".nodewipeignore");
-        if global_ignore.exists() && remove_ignored_pattern_from_file(&global_ignore, pattern)? {
-            removed = true;
-        }
+    if let Some(global_ignore) = global_ignore_path()
+        && global_ignore.exists()
+        && remove_ignored_pattern_from_file(&global_ignore, pattern)?
+    {
+        removed = true;
     }
 
     Ok(removed)

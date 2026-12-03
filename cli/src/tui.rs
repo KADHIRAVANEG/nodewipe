@@ -185,6 +185,7 @@ struct App {
     status: String,
     pending_action: Option<(Vec<usize>, DeleteMode)>,
     modal_text: Option<(String, Vec<String>, bool)>,
+    modal_scroll: u16,
     excluded_kinds: HashSet<ArtifactKind>,
     filter_cursor: usize,
     ignore_patterns: nodewipe_core::Gitignore,
@@ -333,6 +334,7 @@ impl App {
             status: String::new(),
             pending_action: None,
             modal_text: None,
+            modal_scroll: 0,
             excluded_kinds,
             filter_cursor: 0,
             ignore_patterns,
@@ -1187,6 +1189,7 @@ impl App {
     }
 
     fn request_delete(&mut self, indices: Vec<usize>, mode: DeleteMode) {
+        self.modal_scroll = 0;
         if indices.is_empty() {
             self.status = "Nothing selected".to_string();
             return;
@@ -1210,7 +1213,7 @@ impl App {
 
         self.pending_action = Some((indices.clone(), mode));
 
-        let (title, body_lines, is_warning) = if has_warnings {
+        let (title, mut body_lines, is_warning) = if has_warnings {
             let mut lines = Vec::new();
             for w in &warnings {
                 for part in w.split(": ").skip(1) {
@@ -1269,6 +1272,18 @@ impl App {
             )
         };
 
+        for index in &indices {
+            if let Some(entry) = self.entries.get(*index) {
+                match nodewipe_core::explain::cleanup_guidance(&entry.path, mode) {
+                    Ok(lines) => body_lines.extend(lines),
+                    Err(error) => {
+                        self.pending_action = None;
+                        self.status = format!("Cannot delete {}: {error}", entry.path.display());
+                        return;
+                    }
+                }
+            }
+        }
         self.modal_text = Some((title, body_lines, is_warning));
         self.status = "Confirm in popup (y/n)".to_string();
     }
@@ -1599,6 +1614,7 @@ impl App {
         lines.push("Press any key to dismiss".to_string());
 
         let is_warning = exp.risk_level == nodewipe_core::RiskLevel::Caution;
+        self.modal_scroll = 0;
         self.modal_text = Some((title, lines, is_warning));
     }
 
@@ -1636,6 +1652,7 @@ impl App {
         }
         lines.push(String::new());
         lines.push("Press any key to dismiss".to_string());
+        self.modal_scroll = 0;
         self.modal_text = Some((title, lines, false));
     }
 
@@ -1833,6 +1850,12 @@ fn event_loop(
                     // ── Handle pending confirmation modal ──────────────────────────
                     if let Some((pending, mode)) = app.pending_action.clone() {
                         match key.code {
+                            KeyCode::Down | KeyCode::PageDown => {
+                                app.modal_scroll = app.modal_scroll.saturating_add(1);
+                            }
+                            KeyCode::Up | KeyCode::PageUp => {
+                                app.modal_scroll = app.modal_scroll.saturating_sub(1);
+                            }
                             KeyCode::Char('y') | KeyCode::Char('Y') => {
                                 app.delete_indices(&pending, mode);
                                 app.pending_action = None;
@@ -2084,8 +2107,9 @@ fn event_loop(
                                         "└──────────────────────────────────────────────────────────────────┘\n"
                                     );
                                     print!(
-                                        "Execute '{}' in '{}'? [y/N]: ",
-                                        plan.description,
+                                        "Execute {:?} with arguments {:?} in '{}'? [y/N]: ",
+                                        plan.program,
+                                        plan.args,
                                         plan.work_dir.display()
                                     );
                                     let _ = std::io::stdout().flush();
@@ -2973,7 +2997,7 @@ fn draw_results(f: &mut ratatui::Frame, app: &App) {
 
     let help = if app.pending_action.is_some() {
         format!(
-            "{}{}  (y = confirm, any other key = cancel)",
+            "{}{}  (↑/↓ scroll · y confirm · Esc cancel)",
             app.status, dry_run_indicator
         )
     } else {
@@ -2985,7 +3009,7 @@ fn draw_results(f: &mut ratatui::Frame, app: &App) {
     f.render_widget(Paragraph::new(help), help_chunk);
 
     if let Some((title, body_lines, is_warning)) = &app.modal_text {
-        draw_modal(f, title, body_lines, *is_warning);
+        draw_modal(f, title, body_lines, *is_warning, app.modal_scroll);
     }
 }
 
@@ -3158,10 +3182,19 @@ fn draw_containers(f: &mut ratatui::Frame, app: &App) {
     );
 }
 
-fn draw_modal(f: &mut ratatui::Frame, title: &str, body_lines: &[String], is_warning: bool) {
+fn draw_modal(
+    f: &mut ratatui::Frame,
+    title: &str,
+    body_lines: &[String],
+    is_warning: bool,
+    scroll: u16,
+) {
     let area = f.area();
     let width = (area.width as f32 * 0.75).min(90.0) as u16;
-    let height = (body_lines.len() as u16 + 4).min(area.height.saturating_sub(2));
+    let height = body_lines
+        .len()
+        .saturating_add(4)
+        .min(usize::from(area.height.saturating_sub(2))) as u16;
     let x = (area.width.saturating_sub(width)) / 2;
     let y = (area.height.saturating_sub(height)) / 2;
     let modal_area = Rect {
@@ -3225,6 +3258,7 @@ fn draw_modal(f: &mut ratatui::Frame, title: &str, body_lines: &[String], is_war
 
     f.render_widget(
         Paragraph::new(lines)
+            .scroll((scroll, 0))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
@@ -3702,5 +3736,14 @@ ecosystem = "custom"
         assert_eq!(truncate_str("hello world", 5), "hello");
         assert_eq!(truncate_str("abc", 10), "abc");
         assert_eq!(truncate_str("日本語テスト", 6), "日本語");
+    }
+    #[test]
+    fn test_confirmation_modal_handles_large_selection() {
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let lines = vec![String::from("artifact cleanup guidance"); 65_534];
+        terminal
+            .draw(|frame| draw_modal(frame, "Confirm cleanup", &lines, false, 0))
+            .unwrap();
     }
 }

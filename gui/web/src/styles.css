@@ -481,6 +481,8 @@ footer {
   padding: 20px;
   width: 400px;
   max-width: 90vw;
+  max-height: 85vh;
+  overflow-y: auto;
 }
 
 .modal h2 {

@@ -1,5 +1,5 @@
 name: 'nodewipe-action'
-description: 'Fast CI/CD runner disk space recovery and artifact cache cleanup across 39+ ecosystems'
+description: 'Fast CI/CD runner disk space recovery and artifact cache cleanup across 39+ artifact kinds and 25+ ecosystems'
 author: 'KADHIRAVANEG'
 branding:
   icon: 'trash-2'
@@ -11,7 +11,7 @@ inputs:
     required: false
     default: 'v1.0.0'
   path:
-    description: 'Path or directories to scan and clean'
+    description: 'Project root to scan for disposable artifact directories'
     required: false
     default: '.'
   mode:
@@ -46,8 +46,10 @@ runs:
       run: |
         VERSION="$INPUT_VERSION"
         if [ "$VERSION" = "latest" ]; then
-          VERSION="v0.9.1"
+          VERSION=$(curl -fsSL "https://api.github.com/repos/KADHIRAVANEG/nodewipe/releases/latest" | jq -er ' .tag_name')
         fi
+
+        [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid release version" >&2; exit 1; }
 
         OS_NAME=$(uname -s | tr '[:upper:]' '[:lower:]')
         ARCH_NAME=$(uname -m)
@@ -71,20 +73,27 @@ runs:
             BIN_ASSET="nodewipe-windows-x86_64.exe"
             ;;
           *)
-            BIN_ASSET="nodewipe-linux-x86_64"
+            echo "Unsupported OS: $OS_NAME" >&2
+            exit 1
             ;;
         esac
 
-        INSTALL_DIR="$RUNNER_TEMP/nodewipe-bin"
-        mkdir -p "$INSTALL_DIR"
-
-        URL="https://github.com/KADHIRAVANEG/nodewipe/releases/download/${VERSION}/${BIN_ASSET}"
-        echo "Downloading nodewipe from $URL..."
-        if ! curl -fsSL "$URL" -o "$INSTALL_DIR/nodewipe"; then
-          echo "::error::Failed to download nodewipe ${VERSION} binary for ${BIN_ASSET} from ${URL}"
-          exit 1
+        INSTALL_DIR=$(mktemp -d "$RUNNER_TEMP/nodewipe-bin.XXXXXXXX")
+        STAGING=$(mktemp -d "$RUNNER_TEMP/nodewipe-download.XXXXXXXX")
+        trap 'rm -rf "$STAGING"' EXIT
+        BASE="https://github.com/KADHIRAVANEG/nodewipe/releases/download/${VERSION}"
+        curl -fsSL "$BASE/$BIN_ASSET" -o "$STAGING/$BIN_ASSET"
+        curl -fsSL "$BASE/SHA256SUMS" -o "$STAGING/SHA256SUMS"
+        HASH=$(awk -v asset="$BIN_ASSET" 'NF == 2 { name=$2; sub(/^\*/, "", name); if (name == asset) { count++; hash=$1 } } END { if (count == 1 && length(hash) == 64 && hash !~ /[^0-9a-fA-F]/) print tolower(hash); else exit 1 }' "$STAGING/SHA256SUMS")
+        if command -v sha256sum >/dev/null; then
+          ACTUAL=$(sha256sum "$STAGING/$BIN_ASSET" | awk '{print $1}')
+        else
+          ACTUAL=$(shasum -a 256 "$STAGING/$BIN_ASSET" | awk '{print $1}')
         fi
-        chmod +x "$INSTALL_DIR/nodewipe"
+        [ "$HASH" = "$ACTUAL" ] || { echo "Binary checksum mismatch" >&2; exit 1; }
+        DEST=nodewipe
+        if [[ "$BIN_ASSET" == *.exe ]]; then DEST=nodewipe.exe; fi
+        install -m 755 "$STAGING/$BIN_ASSET" "$INSTALL_DIR/$DEST"
         echo "$INSTALL_DIR" >> "$GITHUB_PATH"
 
     - name: Execute nodewipe cleanup
@@ -96,46 +105,5 @@ runs:
         OLDER_THAN: ${{ inputs.older-than }}
         EXCLUDE: ${{ inputs.exclude-types }}
         ENABLE_SUMMARY: ${{ inputs.summary }}
-      run: |
-        ARGS=()
-        if [ -n "$OLDER_THAN" ]; then
-          ARGS+=("--older-than" "$OLDER_THAN")
-        fi
-        if [ -n "$EXCLUDE" ]; then
-          ARGS+=("--exclude-types" "$EXCLUDE")
-        fi
-
-        echo "### Running nodewipe ($MODE)..."
-        RECLAIMED_BYTES=0
-
-        if [ "$MODE" = "dedupe" ]; then
-          nodewipe dedupe "$TARGET" "${ARGS[@]}"
-        elif [ "$MODE" = "dry-run" ]; then
-          nodewipe delete "$TARGET" --dry-run "${ARGS[@]}"
-        else
-          nodewipe delete "$TARGET" --yes "${ARGS[@]}"
-        fi
-
-        # Extract total bytes from history stats if available
-        STATS_JSON=$(nodewipe stats --json 2>/dev/null || echo "{}")
-        RECLAIMED_BYTES=$(echo "$STATS_JSON" | grep -o '"total_freed_bytes": [0-9]*' | awk '{print $2}' || echo "0")
-        if [ -z "$RECLAIMED_BYTES" ]; then
-          RECLAIMED_BYTES=0
-        fi
-
-        echo "reclaimed-bytes=$RECLAIMED_BYTES" >> "$GITHUB_OUTPUT"
-
-        if [ "$ENABLE_SUMMARY" = "true" ] && [ -n "$GITHUB_STEP_SUMMARY" ]; then
-          {
-            echo "## 🧹 nodewipe CI Runner Cleanup Summary"
-            echo ""
-            echo "| Parameter | Value |"
-            echo "| :--- | :--- |"
-            echo "| **Target Path** | \`$TARGET\` |"
-            echo "| **Mode** | \`$MODE\` |"
-            echo "| **Execution** | Succeeded ✅ |"
-            echo "| **Reclaimed Bytes** | \`$RECLAIMED_BYTES\` |"
-            echo ""
-            echo "> Cleaned stray build caches, artifacts, and temporary storage using **nodewipe**."
-          } >> "$GITHUB_STEP_SUMMARY"
-        fi
+        ACTION_PATH: ${{ github.action_path }}
+      run: node "$ACTION_PATH/cleanup.js"
