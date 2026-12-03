@@ -100,7 +100,7 @@ def main() -> None:
                     unversioned = path
                     if path.startswith("/v1."):
                         unversioned = "/" + path.split("/", 2)[2]
-                    if self.command == "GET" and unversioned in ("/_ping", "/version", "/system/df", "/containers/json?all=true"):
+                    if self.command == "GET" and unversioned in ("/_ping", "/version", "/system/df", "/containers/json?all=true", "/images/json?all=true"):
                         status, body = request("GET", path)
                         if unversioned == "/system/df" and status == 200:
                             payload = json.loads(body)
@@ -113,12 +113,17 @@ def main() -> None:
                         elif unversioned == "/containers/json?all=true" and status == 200:
                             # Preserve reference safety information from the actual engine.
                             pass
+                        elif unversioned == "/images/json?all=true" and status == 200:
+                            payload = json.loads(body)
+                            observed["images"] = payload
+                            body = json.dumps([item for item in payload if item.get("Id") == resources["image"]]).encode()
                     elif self.command == "DELETE" and unversioned in (
                         f"/images/{resources['image']}?force=false&noprune=true",
                         f"/volumes/{resources['anonymous']}?force=false",
                     ):
                         mutations.append(f"{self.command} {path}")
                         status, body = request(self.command, path)
+                        observed["delete_response"] = {"status": status, "body": body.decode(errors="replace")}
                     else:
                         rejected.append(f"{self.command} {path}")
                         status, body = 403, b'{"message":"request outside disposable resource scope"}'
@@ -142,16 +147,18 @@ def main() -> None:
                     preview_report = json.loads(preview.stdout)[0]
                     assert mutations == [], "preview issued mutations"
                     eligible = {item["id"] for item in preview_report["targets"]}
-                    assert eligible == {resources["image"], resources["anonymous"]}, (eligible, preview_report, resources, observed)
-                    execution = subprocess.run([*common, "--yes"], check=True, capture_output=True, text=True)
+                    expected = {resources["image"]} if args.engine == "podman" else {resources["image"], resources["anonymous"]}
+                    assert eligible == expected, (eligible, preview_report, resources, observed)
+                    execution = subprocess.run([*common, "--yes"], check=False, capture_output=True, text=True)
+                    assert execution.returncode == 0, (execution.stdout, execution.stderr, mutations, rejected, observed.get("delete_response"))
                     report = json.loads(execution.stdout)[0]
-                    assert report["pruned_items"] == 2, report
+                    assert report["pruned_items"] == len(expected), report
                     assert report["reclaimed_bytes"] == 0, report
                     assert report["errors"] == [], report
-                    assert len(mutations) == 2, mutations
+                    assert len(mutations) == len(expected), mutations
                     assert rejected == [], rejected
                     assert docker("volume", "inspect", resources["named"]).returncode == 0
-                    assert docker("volume", "inspect", resources["anonymous"], check=False).returncode != 0
+                    assert (docker("volume", "inspect", resources["anonymous"], check=False).returncode == 0) == (args.engine == "podman")
                     assert docker("image", "inspect", resources["image"], check=False).returncode != 0
                     print(json.dumps({
                         "engine": docker("info", "--format", "{{.Version.Version}}" if args.engine == "podman" else "{{.ServerVersion}}").stdout.strip(),

@@ -546,8 +546,11 @@ or release execution.
   future releases. A new release must execute before that requirement is verified.
 - Live Podman 6.2.1 testing in an isolated container exposed an API difference:
   its disk-usage response omitted the imported image and did not identify the
-  generated volume as anonymous. The scanner skipped both, so live Podman
-  deletion is still unverified. Colima verification also remains pending.
+  generated volume as anonymous. The scanner now reads images from the
+  Docker-compatible image endpoint and accepts Podman's verified digest form.
+  It previewed and removed one disposable image by exact ID, preserved the
+  volumes, and reported zero unconfirmed reclaimed bytes. Unlabeled generated
+  volumes remain protected. Colima verification remains pending.
 - The updated cross-platform CI and release workflows passed local linting.
   The first remote run passed Linux and security checks but found a Windows
   compile error. That error was fixed, and a second run is in progress on the

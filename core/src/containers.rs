@@ -588,10 +588,25 @@ fn scan_docker_compatible_socket(
         return offline(format!("/system/df failed with HTTP {df_code}: {df_body}"));
     }
 
-    let df_val: Value = match serde_json::from_str(&df_body) {
+    let mut df_val: Value = match serde_json::from_str(&df_body) {
         Ok(v) => v,
         Err(e) => return offline(format!("Invalid /system/df JSON payload: {e}")),
     };
+
+    if provider == ContainerProviderKind::Podman
+        && df_val
+            .get("Images")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        // Podman can omit imported images from disk usage while listing them
+        // through the Docker-compatible image endpoint.
+        if let Ok((200, body)) = unix_http_request(endpoint, "GET", "/v1.40/images/json?all=true")
+            && let Ok(images @ Value::Array(_)) = serde_json::from_str::<Value>(&body)
+        {
+            df_val["Images"] = images;
+        }
+    }
 
     let mut artifacts = Vec::new();
 
@@ -888,9 +903,12 @@ fn delete_reviewed_artifact(
             }
             let response: Value = serde_json::from_str(&body)?;
             if !response.as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|v| v.get("Deleted").and_then(Value::as_str) == Some(id))
+                items.iter().any(|v| {
+                    v.get("Deleted").and_then(Value::as_str) == Some(id)
+                        || (id.starts_with("sha256:")
+                            && v.get("Deleted").and_then(Value::as_str)
+                                == id.strip_prefix("sha256:"))
+                })
             }) {
                 bail!("image deletion was not confirmed by daemon");
             }
