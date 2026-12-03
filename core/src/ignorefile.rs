@@ -193,8 +193,12 @@ pub fn remove_ignored_pattern_from_file(ignore_file: &Path, pattern: &str) -> Re
 
     let mut found = false;
     let mut new_lines = Vec::new();
+    let canonical_pattern = std::fs::canonicalize(pattern).ok();
     for line in content.lines() {
-        if line.trim() == pattern.trim() {
+        let same_path = canonical_pattern
+            .as_ref()
+            .is_some_and(|target| std::fs::canonicalize(line.trim()).ok().as_ref() == Some(target));
+        if line.trim() == pattern.trim() || same_path {
             found = true;
         } else {
             new_lines.push(line);
