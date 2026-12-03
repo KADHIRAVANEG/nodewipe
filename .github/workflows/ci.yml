@@ -67,7 +67,13 @@ jobs:
       - name: Install pinned audit tool
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit Rust dependencies
-        run: cargo audit --no-yanked --ignore RUSTSEC-2026-0620
+        run: |
+          cargo tree --locked -p nodewipe -e normal --prefix none > "$RUNNER_TEMP/nodewipe-active-dependencies.txt"
+          if grep -q '^curve25519-dalek ' "$RUNNER_TEMP/nodewipe-active-dependencies.txt"; then
+            echo 'The conditional crypto advisory exception requires curve25519-dalek to remain inactive. Upgrade the dependency chain before enabling it.'
+            exit 1
+          fi
+          cargo audit --no-yanked --ignore RUSTSEC-2026-0620
       - name: Audit locked npm dependencies
         working-directory: gui
         run: npm audit --audit-level=high
