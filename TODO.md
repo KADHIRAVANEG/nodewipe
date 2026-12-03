@@ -544,8 +544,11 @@ or release execution.
 - Published v1.0.0 provenance verification returned HTTP 404 for the Linux binary's
   attestation. The updated release workflow creates and verifies attestations for
   future releases. A new release must execute before that requirement is verified.
-- Podman and Colima executables are unavailable on this host. Provider-specific
-  mock tests pass. Live verification for those engines remains pending.
-- The updated cross-platform CI and release workflows have passed local linting.
-  They require execution from a remote commit before native-host results and
-  publishing behavior can be marked complete.
+- Live Podman 6.2.1 testing in an isolated container exposed an API difference:
+  its disk-usage response omitted the imported image and did not identify the
+  generated volume as anonymous. The scanner skipped both, so live Podman
+  deletion is still unverified. Colima verification also remains pending.
+- The updated cross-platform CI and release workflows passed local linting.
+  The first remote run passed Linux and security checks but found a Windows
+  compile error. That error was fixed, and a second run is in progress on the
+  review branch. Release publication behavior remains unverified.
