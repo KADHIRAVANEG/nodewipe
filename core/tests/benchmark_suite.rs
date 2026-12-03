@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 use tempfile::tempdir;
 
+// Keep correctness assertions in CI. Timings are printed for trend analysis;
+// absolute limits fluctuate with shared runners and debug-build speed.
+
 /// 1. Directory Traversal Throughput Benchmark.
 ///
 /// Tests scanning throughput across a synthetic multi-project tree with nested artifacts.
@@ -85,13 +88,6 @@ fn benchmark_directory_traversal_throughput() {
         entries.len(),
         duration.as_secs_f64() * 1000.0,
         dirs_per_sec
-    );
-
-    // Performance regression guardrail: must complete in under 5 seconds
-    assert!(
-        duration.as_millis() < 5000,
-        "Traversal took too long: {} ms",
-        duration.as_millis()
     );
 }
 
@@ -183,13 +179,6 @@ fn benchmark_custom_rule_evaluation_throughput() {
         elapsed.as_secs_f64() * 1000.0,
         evals_per_sec
     );
-
-    // Guardrail: must evaluate at least 100,000 rules/sec
-    assert!(
-        evals_per_sec > 100_000.0,
-        "Rule evaluation throughput too slow: {:.0} evals/sec",
-        evals_per_sec
-    );
 }
 
 /// 4. Snapshot Diffing Throughput Benchmark
@@ -269,13 +258,6 @@ fn benchmark_snapshot_diffing_throughput() {
         elapsed.as_secs_f64() * 1000.0,
         diffs_per_sec
     );
-
-    // Guardrail: must complete in under 500 ms for 100 iterations of 1000 entries
-    assert!(
-        elapsed.as_millis() < 500,
-        "Snapshot diffing too slow: {} ms",
-        elapsed.as_millis()
-    );
 }
 
 /// 5. Reclaim Planning Budget Optimizer Benchmark
@@ -324,11 +306,5 @@ fn benchmark_reclaim_budget_optimizer() {
         iterations,
         elapsed.as_secs_f64() * 1000.0,
         plans_per_sec
-    );
-
-    assert!(
-        elapsed.as_millis() < 2000,
-        "Reclaim optimization too slow: {} ms",
-        elapsed.as_millis()
     );
 }
