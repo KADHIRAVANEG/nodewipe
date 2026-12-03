@@ -552,6 +552,9 @@ or release execution.
   volumes, and reported zero unconfirmed reclaimed bytes. Unlabeled generated
   volumes remain protected. Colima verification remains pending.
 - The updated cross-platform CI and release workflows passed local linting.
-  The first remote run passed Linux and security checks but found a Windows
-  compile error. That error was fixed, and a second run is in progress on the
-  review branch. Release publication behavior remains unverified.
+  Native CI runs exposed and led to fixes for Windows compilation, filesystem
+  roots, ignore patterns, process liveness, deduplication identity, and invalid
+  stress-test filenames, plus a macOS path alias in ignore removal. The current
+  PR run is https://github.com/KADHIRAVANEG/nodewipe/actions/runs/47164530737;
+  its security job passed, and OS jobs were still running at the last check.
+  No complete green native matrix or release publication is claimed yet.
