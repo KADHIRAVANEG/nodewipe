@@ -8,7 +8,9 @@ use nodewipe_core::daemon::{
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
 
 use crate::cli_def::{DaemonAction, DaemonServiceAction};
 use crate::cmd_doctor::{parse_size_threshold, send_desktop_notification};
