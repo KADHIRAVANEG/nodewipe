@@ -96,7 +96,7 @@ pub fn add_ignored_pattern_to_file(ignore_file: &Path, target: &Path) -> Result<
     });
 
     let s = canonical.to_string_lossy();
-    if s == "/" || s == "\\" || canonical.components().count() <= 1 {
+    if s == "/" || s == "\\" || canonical.parent().is_none() {
         return Err("Refusing to ignore root filesystem directory".to_string());
     }
 
