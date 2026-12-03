@@ -34,7 +34,13 @@ fn add_ignore_file_to_builder(builder: &mut GitignoreBuilder, file: &Path, root:
             if p.is_absolute() {
                 let p_canonical = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
                 if let Ok(rel) = p_canonical.strip_prefix(&root_canonical) {
-                    let rel_str = rel.to_string_lossy();
+                    // Gitignore patterns always use forward slashes, including
+                    // when the filesystem path uses Windows separators.
+                    let rel_str = rel
+                        .iter()
+                        .map(|part| part.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
                     if rel_str.is_empty() {
                         let _ = builder.add_line(None, "*");
                     } else {
