@@ -57,8 +57,27 @@ p, figcaption, .steps li::marker { color: var(--muted); }
 .steps li { border-top: 1px solid #a5b6d1; padding-top: 15px; counter-increment: step; }
 .steps li::before { content: '0' counter(step); display: block; color: var(--blue); font: 650 .9rem/1.5 ui-monospace, monospace; margin-bottom: 8px; }
 .steps p { margin-bottom: 0; }
+.section-note { max-width: 75ch; margin: 28px 0 0; }
+.reference { padding-block: clamp(40px, 6vw, 74px); }
+.workflow .reference { padding-block: 0; }
+.reference-list { margin: 24px 0; }
+.reference-list > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 6px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.command-reference > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.reference-list dt { font-weight: 650; overflow-wrap: anywhere; }
+.reference-list dd { margin: 0; color: var(--muted); }
 .desktop-section, .install-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(24px, 6vw, 76px); padding-block: clamp(48px, 7vw, 90px); }
 .desktop-section img { border: 1px solid var(--line); border-radius: 9px; }
+#screenshot-preview { width: min(calc(100vw - 32px), 1440px); max-height: calc(100dvh - 32px); padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+#screenshot-preview::backdrop { background: #10172bd9; }
+#screenshot-preview form { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+#screenshot-preview button { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 5px; background: white; color: var(--ink); font: 1.65rem/1 system-ui, sans-serif; cursor: pointer; }
+#screenshot-preview img { width: 100%; max-height: max(0px, calc(100dvh - 112px)); object-fit: contain; }
 .install { color: #f5f7fb; background: var(--night); }
 .install-grid { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
 .install p, .install a { color: #dbe5ff; }
@@ -71,6 +90,7 @@ p, figcaption, .steps li::marker { color: var(--muted); }
 .skip:focus { position: absolute; top: 8px; left: 8px; background: white; padding: 8px; z-index: 1; }
 @media (max-width: 760px) {
   .hero, .steps, .desktop-section, .install-grid { grid-template-columns: minmax(0, 1fr); }
+  .reference-list > div { grid-template-columns: minmax(0, 1fr); }
   .desktop-preview { order: 1; }
 }
 @media (max-width: 450px) {

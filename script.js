@@ -1,4 +1,18 @@
 const status = document.querySelector('#copy-status');
+const preview = document.querySelector('#screenshot-preview');
+
+if (typeof preview?.showModal === 'function') {
+  const image = preview.querySelector('img');
+  for (const link of document.querySelectorAll('.screenshot-link')) {
+    link.addEventListener('click', (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      image.alt = link.querySelector('img').alt;
+      image.src = link.href;
+      preview.showModal();
+    });
+  }
+}
 
 if (navigator.clipboard?.writeText) {
   for (const command of document.querySelectorAll('.command')) {
