@@ -44,11 +44,11 @@ detect_platform() {
 # since Tauri bundle filenames include the version number and aren't fixed.
 find_asset_url() {
   local pattern="$1"
-  curl -fsSL "$API_LATEST" \
+  printf '%s\n' "$RELEASE_JSON" \
     | grep '"browser_download_url"' \
+    | cut -d '"' -f4 \
     | grep -i -E "$pattern" \
-    | head -n1 \
-    | cut -d '"' -f4
+    | head -n1
 }
 
 prompt_user() {
@@ -90,42 +90,50 @@ choose_install_dir() {
   mkdir -p "$INSTALL_DIR"
 }
 
-install_binary() {
-  local url="$1" dest="$2" asset_name="${3:-}"
-  local tmp_dir
-  tmp_dir="$(mktemp -d 2>/dev/null || mktemp -d -t 'nodewipe-install')"
-  local tmp_bin="$tmp_dir/nodewipe-bin"
-
-  curl -fsSL "$url" -o "$tmp_bin" || { rm -rf "$tmp_dir"; error "Failed to download $url"; }
-
-  # Verify SHA256 checksum if SHA256SUMS is published in the release
-  local sums_url="https://github.com/KADHIRAVANEG/nodewipe/releases/latest/download/SHA256SUMS"
-  if [ -n "$asset_name" ] && curl -fsSL "$sums_url" -o "$tmp_dir/SHA256SUMS" 2>/dev/null; then
-    if grep -F "$asset_name" "$tmp_dir/SHA256SUMS" >/dev/null 2>&1; then
-      local expected_sum actual_sum
-      expected_sum=$(grep -F "$asset_name" "$tmp_dir/SHA256SUMS" | awk '{print $1}' | head -n1)
-      if command -v sha256sum >/dev/null 2>&1; then
-        actual_sum=$(sha256sum "$tmp_bin" | awk '{print $1}')
-      elif command -v shasum >/dev/null 2>&1; then
-        actual_sum=$(shasum -a 256 "$tmp_bin" | awk '{print $1}')
-      fi
-      if [ -n "$expected_sum" ] && [ -n "$actual_sum" ]; then
-        if [ "$expected_sum" != "$actual_sum" ]; then
-          rm -rf "$tmp_dir"
-          error "SHA-256 integrity verification failed for $asset_name! Expected: $expected_sum, Got: $actual_sum"
-        fi
-        info "Verified SHA-256 checksum ($actual_sum)"
-      fi
-    fi
-  fi
-
-  if [ "${USE_SUDO:-0}" = "1" ]; then
-    sudo install -m 755 "$tmp_bin" "$dest"
+# The manifest is always fetched beside the selected, versioned asset.
+verified_download() {
+  local url="$1" dest="$2" asset_name="${1##*/}" sums_file expected_sum actual_sum
+  case "$url" in
+    "https://github.com/${REPO}/releases/download/v"*/*) ;;
+    *) error "Expected a versioned GitHub release URL" ;;
+  esac
+  sums_file="${dest}.SHA256SUMS"
+  curl -fsSL "$url" -o "$dest" || error "Failed to download $asset_name"
+  curl -fsSL "${url%/*}/SHA256SUMS" -o "$sums_file" || error "Release checksum manifest is required"
+  expected_sum=$(awk -v asset="$asset_name" '
+    NF == 2 { name=$2; sub(/^\*/, "", name); if (name == asset) { count++; hash=$1 } }
+    END { if (count == 1 && length(hash) == 64 && hash !~ /[^0-9a-fA-F]/) print tolower(hash); else exit 1 }
+  ' "$sums_file") || error "Expected one valid checksum entry for $asset_name"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual_sum=$(sha256sum "$dest" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then
+    actual_sum=$(shasum -a 256 "$dest" | awk '{print $1}')
   else
-    install -m 755 "$tmp_bin" "$dest" 2>/dev/null || { cp "$tmp_bin" "$dest" && chmod +x "$dest"; }
+    error "Install sha256sum or shasum before installing nodewipe"
   fi
-  rm -rf "$tmp_dir"
+  [ "$expected_sum" = "$actual_sum" ] || error "SHA-256 integrity verification failed for $asset_name"
+  rm -f "$sums_file"
+  info "Verified SHA-256 checksum for $asset_name"
 }
+
+install_binary() (
+  # A subshell confines the cleanup trap to this download.
+  local url="$1" dest="$2" tmp_dir staged
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT
+  verified_download "$url" "$tmp_dir/binary"
+  if [ "${USE_SUDO:-0}" = "1" ]; then
+    staged=$(sudo mktemp "${dest}.XXXXXXXX")
+    trap 'rm -rf "$tmp_dir"; sudo rm -f "$staged"' EXIT
+    sudo install -m 755 "$tmp_dir/binary" "$staged"
+    sudo mv -f "$staged" "$dest"
+  else
+    staged=$(mktemp "${dest}.XXXXXXXX")
+    trap 'rm -rf "$tmp_dir"; rm -f "$staged"' EXIT
+    install -m 755 "$tmp_dir/binary" "$staged"
+    mv -f "$staged" "$dest"
+  fi
+)
 
 ensure_on_path() {
   case ":$PATH:" in
@@ -159,7 +167,7 @@ install_cli() {
   choose_install_dir
 
   local url dest
-  url="$(find_asset_url "$CLI_ASSET")"
+  url="$(find_asset_url "/${CLI_ASSET}$")"
   [ -n "$url" ] || error "Could not find a release asset for $CLI_ASSET. Has v0.1.0+ been published yet?"
   dest="$INSTALL_DIR/nodewipe"
 
@@ -195,12 +203,13 @@ install_cli() {
 install_gui_linux() {
   info "Fetching GUI AppImage..."
   local url dest
-  url="$(find_asset_url '\.AppImage')"
+  local gui_arch="(amd64|x86_64)"
+  if [ "$ARCH" = "aarch64" ]; then gui_arch="(arm64|aarch64)"; fi
+  url="$(find_asset_url "_${gui_arch}\.AppImage$")"
   [ -n "$url" ] || { warn "No AppImage found in the latest release yet."; return; }
 
   dest="$INSTALL_DIR/nodewipe-gui.AppImage"
-  curl -fsSL "$url" -o "$dest"
-  chmod +x "$dest"
+  install_binary "$url" "$dest"
   info "Installed GUI to $dest"
 
   # Desktop launcher entry so it shows up in the app menu like a normal app.
@@ -218,25 +227,36 @@ EOF
   info "Added application menu entry (nodewipe)"
 }
 
-install_gui_macos() {
+install_gui_macos() (
   info "Fetching GUI .dmg..."
-  local url tmp_dmg mount_point
-  url="$(find_asset_url '\.dmg')"
+  local url tmp_dmg mount_point tmp_dir
+  local gui_arch="(x64|x86_64)"
+  if [ "$ARCH" = "aarch64" ]; then gui_arch="(arm64|aarch64)"; fi
+  url="$(find_asset_url "_${gui_arch}\.dmg$")"
   [ -n "$url" ] || { warn "No .dmg found in the latest release yet."; return; }
 
-  tmp_dmg="/tmp/nodewipe.dmg"
-  curl -fsSL "$url" -o "$tmp_dmg"
+  tmp_dir="$(mktemp -d)"
+  mount_point=""
+  trap 'if [ -n "$mount_point" ]; then hdiutil detach "$mount_point" >/dev/null || true; fi; rm -rf "$tmp_dir"' EXIT
+  tmp_dmg="$tmp_dir/nodewipe.dmg"
+  verified_download "$url" "$tmp_dmg"
 
-  mount_point="$(hdiutil attach "$tmp_dmg" -nobrowse | tail -1 | awk '{print $NF}')"
+  mount_point="$tmp_dir/mount"
+  mkdir "$mount_point"
+  hdiutil attach "$tmp_dmg" -nobrowse -mountpoint "$mount_point" >/dev/null
   local app_path
-  app_path="$(find "$mount_point" -maxdepth 1 -name "*.app" | head -n1)"
-  [ -n "$app_path" ] || { warn "Couldn't find .app inside the dmg."; hdiutil detach "$mount_point" >/dev/null; return; }
+  local apps=("$mount_point"/*.app)
+  if [ "${#apps[@]}" != "1" ] || [ ! -d "${apps[0]}" ]; then
+    error "Expected one .app inside the dmg"
+  fi
+  app_path="${apps[0]}"
 
   cp -R "$app_path" /Applications/
   hdiutil detach "$mount_point" >/dev/null
+  mount_point=""
   rm -f "$tmp_dmg"
   info "Installed GUI to /Applications/$(basename "$app_path")"
-}
+)
 
 install_gui() {
   if [ "$PLATFORM" = "linux" ]; then
@@ -248,6 +268,7 @@ install_gui() {
 
 main() {
   detect_platform
+  RELEASE_JSON="$(curl -fsSL "$API_LATEST")"
 
   local choice=""
   for arg in "$@"; do
@@ -280,4 +301,6 @@ main() {
   info "Done. Run 'nodewipe' to start the interactive scanner."
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

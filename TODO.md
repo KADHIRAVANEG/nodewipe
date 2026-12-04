@@ -345,42 +345,42 @@ Phase 5 (Sprint 4)  → T2-7 JSON completeness + T2-8 --include-types + T3-x eco
 
 ### Group 1: Functional Plumbing & Logic Bugs
 
-- [ ] **BUG-01: Fix `ignore add` Path Anchoring (`core/src/ignorefile.rs`, `cli/src/main.rs`)**
+- [x] **BUG-01: Fix `ignore add` Path Anchoring (`core/src/ignorefile.rs`, `cli/src/main.rs`)**
   - **Problem**: `add_ignored_pattern_to_file` writes absolute paths (`/home/user/proj/node_modules`) to `~/.nodewipeignore`. `GitignoreBuilder::new(root)` treats leading `/` as anchored to `root`, so absolute paths never match scan targets.
   - **Fix**: Store and match paths relative to the scan root or evaluate canonical prefix matching for absolute ignore patterns.
   - **Verification**: Add end-to-end roundtrip test: `ignore add <dir>` -> `scan` -> assert excluded from scan results.
 
-- [ ] **BUG-02: Fix GitHub Action Commands & Metrics (`.github/actions/nodewipe/action.yml`)**
+- [x] **BUG-02: Fix GitHub Action Commands & Metrics (`.github/actions/nodewipe/action.yml`)**
   - **Problem**: Action executes non-existent `nodewipe clean "$TARGET" --force` and greps for non-existent `"lifetime_bytes_reclaimed"` in `stats --json`. Also hardcodes outdated fallback version `v0.9.1`.
   - **Fix**: Update command to `nodewipe delete "$TARGET" --yes "${ARGS[@]}"` (or `--dry-run`), grep for `"total_freed_bytes"`, and use dynamic pinned version fallback.
   - **Verification**: Validate syntax and run action dry-run simulation.
 
-- [ ] **BUG-03: Fix `man --raw` Flag Error (`install.sh`, `packaging/aur/PKGBUILD`)**
+- [x] **BUG-03: Fix `man --raw` Flag Error (`install.sh`, `packaging/aur/PKGBUILD`)**
   - **Problem**: Installer and PKGBUILD call `nodewipe man --raw`. The CLI accepts `nodewipe man` without `--raw`, causing silent pipe failures.
   - **Fix**: Remove `--raw` argument so man pages generate cleanly into system and user man paths.
   - **Verification**: Test `nodewipe man > /tmp/nodewipe.1` produces valid roff markup.
 
-- [ ] **BUG-04: Accurate Dedupe Messaging (`cli/src/main.rs`)**
+- [x] **BUG-04: Accurate Dedupe Messaging (`cli/src/main.rs`)**
   - **Problem**: On non-reflink filesystems (ext4) with `--allow-hardlinks` disabled, dedupe links 0 files but still prints *"✅ Deduplication complete! Hardlinked identical files with zero data loss."*
   - **Fix**: Check `stats.files_linked == 0`; print informative message: *"0 duplicate files linked (filesystem does not support reflink; pass --allow-hardlinks to hardlink identical files)"*.
   - **Verification**: Run dedupe on non-reflink test directory and assert correct diagnostic output.
 
-- [ ] **BUG-05: Interactive Confirmation for TUI Rebuild (`cli/src/tui.rs`)**
+- [x] **BUG-05: Interactive Confirmation for TUI Rebuild (`cli/src/tui.rs`)**
   - **Problem**: Pressing <kbd>b</kbd> (Rebuild) immediately invokes repo-local scripts like `./gradlew` or `./mvnw` with zero confirmation, allowing untrusted repos to execute arbitrary code.
   - **Fix**: Add interactive confirmation modal displaying exact command, args, and working directory before executing.
   - **Verification**: Unit/integration test for TUI confirmation modal state.
 
-- [ ] **BUG-06: CSV Formula Injection & Quoting Escapes (`cli/src/main.rs`)**
+- [x] **BUG-06: CSV Formula Injection & Quoting Escapes (`cli/src/main.rs`)**
   - **Problem**: `--export` manually quotes strings without escaping internal `"` and does not sanitize formulas starting with `=`, `+`, `-`, `@`.
   - **Fix**: Escape internal double quotes as `""` and prepend a single quote `'` to cells beginning with formula trigger characters.
   - **Verification**: Unit test exporting `=cmd|calc!A1` and paths containing quotes.
 
-- [ ] **BUG-07: Global & System `node_modules` Safeguard (`core/src/scanner.rs`)**
+- [x] **BUG-07: Global & System `node_modules` Safeguard (`core/src/scanner.rs`)**
   - **Problem**: Scanning `/` or `/usr` flags `/usr/lib/node_modules/npm` or `~/.nvm/.../lib/node_modules` because `node_modules` currently requires no marker.
   - **Fix**: Require sibling `package.json` or explicitly ignore `node_modules` if parent directory is named `lib`.
   - **Verification**: Scan mock `/usr/lib/node_modules` and assert it is skipped.
 
-- [ ] **BUG-08: Config Error Resilience (`core/src/config.rs`, `cli/src/main.rs`)**
+- [x] **BUG-08: Config Error Resilience (`core/src/config.rs`, `cli/src/main.rs`)**
   - **Problem**: Unrecognized artifact slug in `config.toml` fatally crashes all CLI commands including `types` and `stats`. Setting `default_delete_mode = "permanent"` in config poses silent data loss risk.
   - **Fix**: Warn on unknown slugs and fall back to default; refuse `permanent` delete mode from config file unless explicit `--permanent` CLI flag is passed.
   - **Verification**: Test invalid config loading and permanent mode protection.
@@ -389,25 +389,172 @@ Phase 5 (Sprint 4)  → T2-7 JSON completeness + T2-8 --include-types + T3-x eco
 
 ### Group 2: Supply Chain & Release Integrity
 
-- [ ] **SEC-01: Publish SHA256SUMS in CI Pipeline (`.github/workflows/release.yml`)**
+- [x] **SEC-01: Publish SHA256SUMS in CI Pipeline (`.github/workflows/release.yml`)**
   - **Fix**: Add step in release workflow to compute `sha256sum` for all CLI binaries and GUI bundles and publish `SHA256SUMS` to GitHub Release assets.
 
-- [ ] **SEC-02: Strict Integrity & Version Pinning in npm Shim (`npm-package/scripts/download-binary.js`)**
+- [x] **SEC-02: Strict Integrity & Version Pinning in npm Shim (`npm-package/scripts/download-binary.js`)**
   - **Fix**: Remove silent fallback to `releases/latest/download/...`. Verify downloaded binary against published SHA256 checksum, failing closed on mismatch.
 
-- [ ] **SEC-03: Harden Shell Installer (`install.sh`)**
+- [x] **SEC-03: Harden Shell Installer (`install.sh`)**
   - **Fix**: Use secure `mktemp -d` instead of predictable `/tmp/nodewipe-download`. Verify downloaded binary hash against `SHA256SUMS`.
 
-- [ ] **SEC-04: Checksum Verification in Built-in Updater (`cli/src/update.rs`)**
+- [x] **SEC-04: Checksum Verification in Built-in Updater (`cli/src/update.rs`)**
   - **Fix**: Verify SHA256 checksum of downloaded asset before replacing current executable.
 
 ---
 
 ### Group 3: Documentation Honesty & Test Coverage
 
-- [ ] **DOC-01: Honest Metrics Across All Manifests & README**
+- [x] **DOC-01: Honest Metrics Across All Manifests & README**
   - Standardize terminology: **"39+ artifact kinds across 25+ language & toolchain ecosystems"** across README, Winget, Scoop, and action descriptions.
   - Clarify performance comparison table.
 
-- [ ] **TEST-01: End-to-End CLI Smoke Test Suite**
+- [x] **TEST-01: End-to-End CLI Smoke Test Suite**
   - Add integration tests exercising real CLI execution for `ignore add/list/remove`, `man`, `stats --json`, `diff`, `plan`, and `rules check`.
+
+---
+
+## Security Review Follow-up — December 2, 2026
+
+Reviewed commit `ee67fc7` on `develop`. This checklist records the findings and suggestions from that review. Priorities reflect the review assessment. Source findings still need dedicated regression reproductions during implementation. Related earlier checklist entries should be reconciled when each task is completed.
+
+### High priority
+
+- [x] **Contain workspace cache pruning within approved directories**
+  - Review `core/src/workspace.rs` and the workspace pruning command in `cli/src/main.rs`.
+  - Validate canonical cache paths against the approved workspace boundary and require strict descendants. Reject symlink escapes and repository settings that designate ordinary project directories as disposable caches.
+  - Require explicit approval for custom cache roots outside the recognized cache locations.
+  - Verify malicious Turbo/Nx settings, symlinked cache roots, workspace-root targets, and legitimate custom cache locations using temporary fixtures. Confirm files outside the approved cache survive execution.
+
+- [x] **Require integrity verification in every binary installer**
+  - Cover the shell CLI installer, shell GUI installers, npm installer, and composite GitHub Action.
+  - Resolve the binary and checksum manifest from the same release. Require one exact filename match and a valid checksum before installation or execution.
+  - Reject missing manifests, missing entries, malformed entries, failed downloads, and mismatched hashes.
+  - Verify every failure case leaves the existing installation usable and accepts a correctly verified asset.
+  - Coordinate with earlier SEC-02 and SEC-03 entries.
+
+- [x] **Make container deletion match the reviewed targets**
+  - Review `core/src/containers.rs` and the container CLI flow.
+  - Negotiate Docker API capabilities before pruning, including the version-dependent behavior of volume pruning. Verify equivalent safety for supported Podman and Colima endpoints.
+  - Delete reviewed IDs where supported and recheck eligibility before deletion. Require explicit approval for volume deletion and preserve named volumes unless expressly approved.
+  - Test older API behavior, mixed protected and eligible objects, and objects created between preview and execution.
+
+- [x] **Report actual container pruning outcomes**
+  - Propagate failed requests and partial failures. Derive deleted counts and reclaimed bytes from confirmed daemon results.
+  - Remove the fallback that reports preview estimates as actual reclaimed space after a zero-byte result or failed request.
+  - Verify HTTP errors, connection failures, malformed responses, partial success, and successful zero-byte pruning.
+
+- [x] **Update dependencies affected by CVE-2026-111943**
+  - Update locked `rustls-webpki` from `0.103.15` to a compatible patched release, at least `0.103.16` in the `0.103` series.
+  - Update locked `webpki-roots` and `webpki-root-certs` from `1.0.9` to at least `1.0.10`.
+  - Confirm dependency resolution for supported platforms and updater behavior. Run the test suite and a fresh RustSec audit after updating.
+  - References include [RUSTSEC-2026-0382](https://rustsec.org/advisories/RUSTSEC-2026-0382.html), [RUSTSEC-2026-0381](https://rustsec.org/advisories/RUSTSEC-2026-0381.html), and [RUSTSEC-2026-0383](https://rustsec.org/advisories/RUSTSEC-2026-0383.html).
+
+### Medium priority
+
+- [x] **Preserve existing backups during archive and snapshot collisions**
+  - Review creation and error cleanup in `core/src/deleter.rs`.
+  - Create backups in uniquely owned staging locations, publish atomically without replacing existing backups, and clean up only locations created by the current operation.
+  - Test concurrent creation and injected failures for both compressed archives and reflink snapshots. Confirm existing backups and original data remain recoverable.
+
+- [x] **Verify daemon identity before signaling a process**
+  - Review PID handling in `core/src/daemon.rs`, CLI stop handling, and GUI daemon controls.
+  - Reject zero and values outside the valid positive signed PID range. Verify process identity using a stable process handle or PID plus start time before signaling.
+  - Test stale and reused PIDs, malformed files, out-of-range values, and normal shutdown using controlled test processes.
+
+- [x] **Resolve the conditional curve25519-dalek advisory**
+  - Assess `curve25519-dalek 4.1.3` against RUSTSEC-2026-0620 across supported targets and enabled features. The reviewed Linux dependency tree did not activate this crate, and the affected backend for this version requires nightly Rust.
+  - Upgrade the dependency chain to a compatible patched release, at least `5.1.0`, or document and enforce an applicable upstream workaround until the upgrade is available.
+  - Verify actual feature and backend selection before assigning runtime impact. [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)
+
+- [x] **Triage all RustSec maintenance and soundness warnings**
+  - Review the eight audit warnings affecting `chrono`, `paste`, `proc-macro-error`, `glib`, `lru` (two advisories), `rustix`, and `tokio`.
+  - Trace affected functions and platform reachability, upgrade compatible dependencies, and record evidence for remaining exceptions.
+  - Verify a fresh audit and the relevant feature-specific tests after dependency changes.
+
+- [x] **Share validation between cleanup previews and execution**
+  - Make `delete --dry-run` apply the same eligibility, containment, and pin checks as execution, with explicit skip reasons.
+  - Display the approved paths and revalidate their identity immediately before mutation.
+  - Test rejected paths, pinned artifacts, changed targets, and agreement between preview and execution.
+
+- [x] **Gate releases on repeatable security verification**
+  - Add scheduled RustSec and npm audits, locked Cargo builds, and npm installation through `npm ci` where a lockfile exists.
+  - Run safety tests on Linux, macOS, and Windows. Extend coverage to the regressions above and exercise packaged installers and release artifacts.
+  - Pin release actions to full commit SHAs. Publish signed artifacts or verifiable provenance and verify checksums before publishing package manifests.
+  - Test workflow failures to confirm an unsuccessful audit, test, or integrity check blocks publication.
+
+### Product and documentation improvements
+
+- [x] **Explain cleanup decisions and recovery before confirmation**
+  - Show why each artifact qualified, whether rebuilding needs network access, and the available restore procedure.
+  - Keep the information consistent across CLI, TUI, and GUI confirmation flows.
+  - Verify representative artifact types and all deletion modes, including permanent deletion and unavailable recovery.
+
+- [x] **Update the supported-version security policy**
+  - State whether `1.0.x` receives security fixes in `SECURITY.md` and align the older-version support table with the maintainer's policy.
+  - Verify that reporting instructions and release support statements agree.
+
+### Verification baseline and remaining coverage
+
+The review verified 175 Linux tests, including eight dedicated security integration tests. The mock Docker socket test passed separately after socket creation was permitted. Rustfmt, Clippy with warnings denied, ShellCheck, and JavaScript syntax checks passed. The GUI npm audit returned zero advisories. RustSec matched four vulnerability advisories and eight maintenance or soundness warnings.
+
+- [ ] Verify Windows and macOS runtime behavior, including deletion, restore, daemon controls, and packaging.
+- [ ] Verify supported live container engines and their API versions using disposable test resources.
+- [ ] Verify published release artifacts, installer failure behavior, package manifests, and provenance end to end.
+
+
+### Implementation and verification record — December 3, 2026
+
+Completed the repository implementation tasks above and reconciled earlier entries
+against the current code. Checked items describe implemented source changes and
+local verification. The remaining unchecked items require additional runtime hosts
+or release execution.
+
+- Shared deletion validation now covers CLI previews, plan previews, and execution.
+  CLI/TUI/GUI confirmations include detection evidence and recovery instructions.
+  GUI previews retain reviewed selections and reject stale asynchronous responses.
+- Workspace custom cache roots require explicit `--cache-root` approval. Backups
+  use owned staging and atomic publication without replacement. Daemon shutdown
+  verifies recorded process identity, with Linux pidfd protection.
+- Container cleanup rechecks reviewed IDs and requires explicit volume approval.
+  Docker API capability checks constrain build-cache filtering. Reports count
+  confirmed removals and daemon-confirmed bytes, and propagate execution errors.
+- Installers require exact checksums from the selected release. Action cleanup
+  scans artifacts before deletion and reports current-step savings. Release gates
+  validate checksums, provenance, and generated package manifests before publication.
+- Locked TLS, rustix, and Tokio dependencies are updated. The conditional crypto
+  advisory exception and six remaining upstream warnings are assessed in
+  [SECURITY.md](SECURITY.md). CI keeps warnings visible and ignores only
+  RUSTSEC-2026-0620 under the documented inactive-feature and stable-build conditions.
+- Verification passed 192 Rust tests, 21 JavaScript tests, warning-free workspace
+  Clippy, Rustfmt, ShellCheck, actionlint, and `git diff --check`. The GUI npm audit
+  returned zero vulnerabilities. The Rust audit gate passed with the documented
+  exception and six visible warnings.
+- A headless Firefox check verified recovery guidance and retention of the reviewed
+  selection. Persistent JavaScript regressions cover changed selections, overlapping
+  previews, and cancellation. Rust tests cover relative rebuild paths and large TUI
+  confirmation rendering.
+- Live Docker Engine 29.10.1 verification passed through a scoped socket proxy.
+  It removed two disposable objects by exact ID, preserved the named volume, and
+  reported zero unconfirmed reclaimed bytes. Reproduce with
+  `python3 tests/live_docker_safety.py` after building the CLI.
+- All ten published v1.0.0 binaries and GUI bundles matched their published
+  SHA256SUMS. The Linux binary reported version 1.0.0 and generated its manual page.
+  Native macOS/Windows execution and package installation remain pending.
+- Published v1.0.0 provenance verification returned HTTP 404 for the Linux binary's
+  attestation. The updated release workflow creates and verifies attestations for
+  future releases. A new release must execute before that requirement is verified.
+- Live Podman 6.2.1 testing in an isolated container exposed an API difference:
+  its disk-usage response omitted the imported image and did not identify the
+  generated volume as anonymous. The scanner now reads images from the
+  Docker-compatible image endpoint and accepts Podman's verified digest form.
+  It previewed and removed one disposable image by exact ID, preserved the
+  volumes, and reported zero unconfirmed reclaimed bytes. Unlabeled generated
+  volumes remain protected. Colima verification remains pending.
+- The updated cross-platform CI and release workflows passed local linting.
+  Native CI runs exposed and led to fixes for Windows compilation, filesystem
+  roots, ignore patterns, process liveness, deduplication identity, and invalid
+  stress-test filenames, plus a macOS path alias in ignore removal. The current
+  PR run is https://github.com/KADHIRAVANEG/nodewipe/actions/runs/47164530737;
+  its security job passed, and OS jobs were still running at the last check.
+  No complete green native matrix or release publication is claimed yet.

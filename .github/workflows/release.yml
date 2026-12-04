@@ -8,13 +8,26 @@ on:
     inputs:
       tag:
         description: 'Release tag (defaults to current ref or latest tag)'
-        required: false
+        required: true
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.tag || github.ref }}
+    permissions:
+      contents: read
+
   build-cli:
+    needs: [verify]
     strategy:
       fail-fast: false
       matrix:
@@ -36,9 +49,11 @@ jobs:
             asset: nodewipe-windows-x86_64.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
 
@@ -47,10 +62,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> $GITHUB_ENV
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]]
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          [ "$RELEASE_TAG" = "v$VERSION" ]
 
       - name: Build CLI
-        run: cargo build --release --package nodewipe --target ${{ matrix.target }}
+        run: cargo build --release --locked --package nodewipe --target ${{ matrix.target }}
 
       - name: Rename binary (unix)
         if: runner.os != 'Windows'
@@ -58,27 +80,38 @@ jobs:
 
       - name: Rename binary (windows)
         if: runner.os == 'Windows'
-        run: copy target\${{ matrix.target }}\release\nodewipe.exe ${{ matrix.asset }}
+        shell: pwsh
+        run: Copy-Item target\${{ matrix.target }}\release\nodewipe.exe ${{ matrix.asset }}
+
+      - name: Attest CLI provenance
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-path: ${{ matrix.asset }}
 
       - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: true
           files: ${{ matrix.asset }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-gui:
+    needs: [verify]
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
 
@@ -90,7 +123,7 @@ jobs:
 
       - name: Install GUI npm deps
         working-directory: gui
-        run: npm install
+        run: npm ci
 
       - name: Build GUI bundle
         working-directory: gui
@@ -104,11 +137,23 @@ jobs:
           # on newer toolchains. Skipping strip only affects binary size,
           # not functionality.
           NO_STRIP: true
-        run: npm run build
+        run: npm run build -- --locked
+
+      - name: Attest GUI provenance
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-path: |
+            target/release/bundle/**/*.AppImage
+            target/release/bundle/**/*.deb
+            target/release/bundle/**/*.dmg
+            target/release/bundle/**/*.msi
+            target/release/bundle/**/*.exe
 
       - name: Upload GUI bundle
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: true
           files: |
             target/release/bundle/**/*.AppImage
             target/release/bundle/**/*.deb
@@ -128,45 +173,53 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Download all release assets and generate SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p /tmp/release-assets
-          cd /tmp/release-assets
-          gh release download "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --dir .
-          rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
-          echo "Generated SHA256SUMS:"
-          cat SHA256SUMS
-          gh release upload "${{ github.ref_name }}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          ASSETS=$(mktemp -d)
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS"
+          rm -f "$ASSETS/SHA256SUMS" "$ASSETS/nodewipe-packaging.tar.gz"
+          for ASSET in "$ASSETS"/*; do
+            gh attestation verify "$ASSET" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+          (cd "$ASSETS" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
+          python3 scripts/prepare_release.py --assets "$ASSETS" --tag "$RELEASE_TAG"
+          tar -czf "$ASSETS/nodewipe-packaging.tar.gz" packaging/homebrew/Formula/nodewipe.rb packaging/scoop/nodewipe.json packaging/winget/KADHIRAVANEG.nodewipe.yaml packaging/aur/PKGBUILD packaging/aur/.SRCINFO
+          gh release upload "$RELEASE_TAG" "$ASSETS/SHA256SUMS" "$ASSETS/nodewipe-packaging.tar.gz" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
   update-homebrew:
-    needs: [build-cli]
+    needs: [generate-checksums]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout nodewipe repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Update formula and push to homebrew-nodewipe
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          echo "Updating Homebrew formula for version ${VERSION}..."
-          sed -i "s/version \".*\"/version \"${VERSION}\"/" packaging/homebrew/Formula/nodewipe.rb
-          
-          git clone "https://github.com/KADHIRAVANEG/homebrew-nodewipe.git" /tmp/homebrew-tap || true
-          if [ -d /tmp/homebrew-tap ]; then
-            cp packaging/homebrew/Formula/nodewipe.rb /tmp/homebrew-tap/Formula/nodewipe.rb
-            cd /tmp/homebrew-tap
-            git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/KADHIRAVANEG/homebrew-nodewipe.git"
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add Formula/nodewipe.rb
-            git commit -m "chore(release): bump nodewipe to v${VERSION}" || true
-            git push origin main || true
+          VERSION="${RELEASE_TAG#v}"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nodewipe-packaging.tar.gz
+          tar -xzf nodewipe-packaging.tar.gz packaging/homebrew/Formula/nodewipe.rb
+          TAP=$(mktemp -d)
+          git clone "https://github.com/KADHIRAVANEG/homebrew-nodewipe.git" "$TAP"
+          cp packaging/homebrew/Formula/nodewipe.rb "$TAP/Formula/nodewipe.rb"
+          cd "$TAP"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/KADHIRAVANEG/homebrew-nodewipe.git"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/nodewipe.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump nodewipe to v${VERSION}"
+            git push origin main
           fi
+
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -176,52 +229,49 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout nodewipe repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Update manifest and push to scoop-nodewipe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${GITHUB_REF#refs/tags/v}"
-          echo "Updating Scoop manifest for version ${VERSION}..."
-          
-          mkdir -p /tmp/scoop-assets
-          cd /tmp/scoop-assets
-          gh release download "${{ github.ref_name }}" --repo "$GITHUB_REPOSITORY" --pattern "SHA256SUMS" || true
-          WIN_HASH=$(grep "nodewipe-windows-x86_64.exe" SHA256SUMS | cut -d' ' -f1 || true)
-          echo "Windows binary hash: ${WIN_HASH}"
-          
-          cd "$GITHUB_WORKSPACE"
-          git clone "https://github.com/KADHIRAVANEG/scoop-nodewipe.git" /tmp/scoop-bucket || true
-          if [ -d /tmp/scoop-bucket ] && [ -n "$WIN_HASH" ]; then
-            sed -i "s/\"version\": \".*\"/\"version\": \"${VERSION}\"/" /tmp/scoop-bucket/bucket/nodewipe.json
-            sed -i "s/\"hash\": \".*\"/\"hash\": \"${WIN_HASH}\"/" /tmp/scoop-bucket/bucket/nodewipe.json
-            cd /tmp/scoop-bucket
-            git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/KADHIRAVANEG/scoop-nodewipe.git"
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add bucket/nodewipe.json
-            git commit -m "chore(release): bump nodewipe to v${VERSION}" || true
-            git push origin main || true
+          VERSION="${RELEASE_TAG#v}"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nodewipe-packaging.tar.gz
+          tar -xzf nodewipe-packaging.tar.gz packaging/scoop/nodewipe.json
+          BUCKET=$(mktemp -d)
+          git clone "https://github.com/KADHIRAVANEG/scoop-nodewipe.git" "$BUCKET"
+          cp packaging/scoop/nodewipe.json "$BUCKET/bucket/nodewipe.json"
+          cd "$BUCKET"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/KADHIRAVANEG/scoop-nodewipe.git"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add bucket/nodewipe.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): bump nodewipe to v${VERSION}"
+            git push origin main
           fi
 
   publish-crates-io:
     name: Publish to crates.io
-    needs: [build-cli]
+    needs: [generate-checksums]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Publish nodewipe-core
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CRATES_IO_TOKEN }}
         run: |
           echo "Publishing nodewipe-core to crates.io..."
-          cargo publish --package nodewipe-core --token "$CARGO_REGISTRY_TOKEN" || echo "nodewipe-core already published"
+          cargo publish --locked --package nodewipe-core --token "$CARGO_REGISTRY_TOKEN"
 
       - name: Wait for crates.io index propagation
         run: |
@@ -233,4 +283,4 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || secrets.CRATES_IO_TOKEN }}
         run: |
           echo "Publishing nodewipe CLI to crates.io..."
-          cargo publish --package nodewipe --token "$CARGO_REGISTRY_TOKEN" || echo "nodewipe already published"
+          cargo publish --locked --package nodewipe --token "$CARGO_REGISTRY_TOKEN"

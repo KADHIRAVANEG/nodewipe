@@ -1,7 +1,9 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
-use std::fs::{self, File};
+use std::fs;
+#[cfg(target_os = "linux")]
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -466,6 +468,11 @@ pub fn reflink_dir(src: &Path, dst: &Path) -> Result<ReflinkDirStats> {
         )
     })?;
 
+    reflink_dir_into(src, dst)
+}
+
+/// Copies into a destination directory exclusively reserved by the caller.
+pub(crate) fn reflink_dir_into(src: &Path, dst: &Path) -> Result<ReflinkDirStats> {
     let mut dirs_created = 0usize;
     let mut file_pairs: Vec<(PathBuf, PathBuf, u64)> = Vec::new();
     collect_snapshot_plan(src, src, dst, &mut dirs_created, &mut file_pairs)?;

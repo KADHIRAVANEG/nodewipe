@@ -189,6 +189,7 @@ fn test_stress_deeply_nested_unicode_and_hostile_characters() {
     fs::write(current.join("package.json"), r#"{"name": "deep-pkg"}"#).unwrap();
 
     // Create files with hostile characters
+    #[cfg(not(windows))]
     let hostile_names = [
         "regular.js",
         "with spaces and tabs\t.txt",
@@ -197,6 +198,16 @@ fn test_stress_deeply_nested_unicode_and_hostile_characters() {
         "--leading-dash.config",
         "quoted_\"double\"_'single'.json",
         "symbols_!@#%^&*()-_+=~.log",
+    ];
+    #[cfg(windows)]
+    let hostile_names = [
+        "regular.js",
+        "with spaces.txt",
+        "emoji_🚀_📦_🦀_日本語.dat",
+        "$DOLLAR_VAR.env",
+        "--leading-dash.config",
+        "quoted_'single'.json",
+        "symbols_!@#%^&()-_+=~.log",
     ];
 
     let mut total_expected_bytes = 0u64;

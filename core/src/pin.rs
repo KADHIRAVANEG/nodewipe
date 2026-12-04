@@ -106,7 +106,7 @@ pub fn add_pinned_project_to_file(
     });
 
     let s = canonical.to_string_lossy();
-    if s == "/" || s == "\\" || canonical.components().count() <= 1 {
+    if s == "/" || s == "\\" || canonical.parent().is_none() {
         anyhow::bail!(
             "Refusing to pin root filesystem directory: {}",
             canonical.display()

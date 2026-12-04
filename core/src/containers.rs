@@ -9,8 +9,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+#[cfg(unix)]
 use std::io::{Read, Write};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::time::Duration;
 
 /// Supported local container and virtualization runtimes.
@@ -105,6 +107,8 @@ pub struct ContainerPruneReport {
     pub reclaimed_bytes: u64,
     pub formatted_reclaimed: String,
     pub targets: Vec<ContainerArtifact>,
+    #[serde(default)]
+    pub errors: Vec<String>,
 }
 
 /// Options controlling container cache discovery and safety boundaries.
@@ -114,6 +118,8 @@ pub struct ContainerScanOptions {
     pub include_all: bool,
     /// Allow pruning named persistent volumes when unattached (`--force-all`).
     pub force_all: bool,
+    /// Explicitly approve deletion of unattached volumes.
+    pub include_volumes: bool,
     /// Restrict inspection to a specific provider runtime.
     pub provider_filter: Option<ContainerProviderKind>,
     /// Explicit socket endpoints (primarily for custom daemon paths and automated tests).
@@ -369,20 +375,12 @@ pub fn prune_container_caches(
     dry_run: bool,
 ) -> Vec<ContainerPruneReport> {
     let adapters = discover_container_adapters(opts);
-    adapters
-        .iter()
-        .filter_map(|a| {
-            let scan_rep = a.scan(opts);
-            if !scan_rep.available {
-                return None;
-            }
-            Some(a.prune(opts, dry_run))
-        })
-        .collect()
+    adapters.iter().map(|a| a.prune(opts, dry_run)).collect()
 }
 
 // ── Minimal HTTP/1.1 over Unix Domain Socket Client ───────────────────────────────
 
+#[cfg(unix)]
 const MAX_HTTP_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 
 fn unix_http_request(endpoint: &str, method: &str, path: &str) -> Result<(u16, String)> {
@@ -400,7 +398,7 @@ fn unix_http_request(endpoint: &str, method: &str, path: &str) -> Result<(u16, S
         let sock_path = endpoint.strip_prefix("unix://").unwrap_or(endpoint);
         let mut stream = UnixStream::connect(sock_path)
             .with_context(|| format!("failed to connect to container socket {sock_path}"))?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
 
         let req = format!(
@@ -426,6 +424,7 @@ fn unix_http_request(endpoint: &str, method: &str, path: &str) -> Result<(u16, S
     }
 }
 
+#[cfg(unix)]
 fn parse_http_response(raw: &[u8]) -> Result<(u16, String)> {
     let sep = raw
         .windows(4)
@@ -457,6 +456,7 @@ fn parse_http_response(raw: &[u8]) -> Result<(u16, String)> {
     ))
 }
 
+#[cfg(any(unix, test))]
 fn decode_chunked_body(mut data: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     while !data.is_empty() {
@@ -536,14 +536,30 @@ fn scan_docker_compatible_socket(
         }
     }
 
+    // Podman's unversioned routes expose its native schemas. Versioned paths
+    // select its Docker-compatible API, including Docker-shaped disk usage.
+    let read_prefix = if provider == ContainerProviderKind::Podman {
+        "/v1.40"
+    } else {
+        ""
+    };
+
     // Check running containers & mounted images/volumes so running state is never touched
     let mut running_count = 0usize;
     let mut active_images: HashSet<String> = HashSet::new();
     let mut active_volumes: HashSet<String> = HashSet::new();
 
-    if let Ok((200, containers_json)) =
-        unix_http_request(endpoint, "GET", "/containers/json?all=true")
-        && let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&containers_json)
+    let arr = match unix_http_request(
+        endpoint,
+        "GET",
+        &format!("{read_prefix}/containers/json?all=true"),
+    ) {
+        Ok((200, body)) => match serde_json::from_str::<Value>(&body) {
+            Ok(Value::Array(arr)) => arr,
+            _ => return offline("Invalid container state response".into()),
+        },
+        _ => return offline("Unable to verify container references safely".into()),
+    };
     {
         for c in arr {
             let state = c.get("State").and_then(|v| v.as_str()).unwrap_or("");
@@ -563,18 +579,34 @@ fn scan_docker_compatible_socket(
         }
     }
 
-    let (df_code, df_body) = match unix_http_request(endpoint, "GET", "/system/df") {
-        Ok(res) => res,
-        Err(e) => return offline(format!("Failed querying /system/df: {e}")),
-    };
+    let (df_code, df_body) =
+        match unix_http_request(endpoint, "GET", &format!("{read_prefix}/system/df")) {
+            Ok(res) => res,
+            Err(e) => return offline(format!("Failed querying /system/df: {e}")),
+        };
     if df_code >= 400 {
         return offline(format!("/system/df failed with HTTP {df_code}: {df_body}"));
     }
 
-    let df_val: Value = match serde_json::from_str(&df_body) {
+    let mut df_val: Value = match serde_json::from_str(&df_body) {
         Ok(v) => v,
         Err(e) => return offline(format!("Invalid /system/df JSON payload: {e}")),
     };
+
+    if provider == ContainerProviderKind::Podman
+        && df_val
+            .get("Images")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        // Podman can omit imported images from disk usage while listing them
+        // through the Docker-compatible image endpoint.
+        if let Ok((200, body)) = unix_http_request(endpoint, "GET", "/v1.40/images/json?all=true")
+            && let Ok(images @ Value::Array(_)) = serde_json::from_str::<Value>(&body)
+        {
+            df_val["Images"] = images;
+        }
+    }
 
     let mut artifacts = Vec::new();
 
@@ -586,7 +618,7 @@ fn scan_docker_compatible_socket(
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown")
                 .to_string();
-            let in_use = bc.get("InUse").and_then(|v| v.as_bool()).unwrap_or(false);
+            let in_use = bc.get("InUse").and_then(|v| v.as_bool()).unwrap_or(true);
             let shared = bc.get("Shared").and_then(|v| v.as_bool()).unwrap_or(false);
             let size = bc.get("Size").and_then(|v| v.as_u64()).unwrap_or(0);
             let desc = bc
@@ -623,7 +655,7 @@ fn scan_docker_compatible_socket(
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown")
                 .to_string();
-            let containers = img.get("Containers").and_then(|v| v.as_i64()).unwrap_or(0);
+            let containers = img.get("Containers").and_then(|v| v.as_i64()).unwrap_or(-1);
             let tags: Vec<&str> = img
                 .get("RepoTags")
                 .and_then(|v| v.as_array())
@@ -631,7 +663,7 @@ fn scan_docker_compatible_socket(
                 .unwrap_or_default();
 
             let is_dangling = tags.is_empty() || tags.iter().all(|t| *t == "<none>:<none>");
-            let in_use = containers > 0 || active_images.contains(&id);
+            let in_use = containers != 0 || active_images.contains(&id);
             let size = img.get("Size").and_then(|v| v.as_u64()).unwrap_or(0);
             let created_unix = parse_rfc3339_or_unix_opt(img.get("Created"));
 
@@ -671,17 +703,21 @@ fn scan_docker_compatible_socket(
             let ref_count = usage
                 .and_then(|u| u.get("RefCount"))
                 .and_then(|v| v.as_i64())
-                .unwrap_or(0);
+                .unwrap_or(-1);
             let size = usage
                 .and_then(|u| u.get("Size"))
                 .and_then(|v| v.as_i64())
                 .map(|s| s.max(0) as u64)
                 .unwrap_or(0);
 
-            let in_use = ref_count > 0 || active_volumes.contains(&name);
-            let is_anon = is_anonymous_volume_name(&name);
+            let in_use = ref_count != 0 || active_volumes.contains(&name);
+            let is_anon = is_anonymous_volume_name(&name)
+                && vol
+                    .get("Labels")
+                    .and_then(|v| v.get("com.docker.volume.anonymous"))
+                    .is_some();
             let named = !is_anon;
-            let reclaimable = !in_use && (is_anon || opts.force_all);
+            let reclaimable = !in_use && opts.include_volumes && (is_anon || opts.force_all);
 
             artifacts.push(ContainerArtifact {
                 short_id: short_id(&name),
@@ -715,8 +751,7 @@ fn scan_docker_compatible_socket(
                 .unwrap_or("unknown")
                 .to_string();
             let state = c.get("State").and_then(|v| v.as_str()).unwrap_or("");
-            let is_running = state.eq_ignore_ascii_case("running");
-            if is_running {
+            if !matches!(state, "exited" | "created" | "dead") {
                 continue;
             }
             let size = c.get("SizeRw").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -758,158 +793,211 @@ fn scan_docker_compatible_socket(
     }
 }
 
+// Docker Engine's documented build-cache ID filter is required before using
+// the bulk endpoint. Other artifact kinds always use non-forcing ID deletes.
+fn negotiated_api(endpoint: &str, provider: ContainerProviderKind) -> Result<(String, bool)> {
+    let version_path = if provider == ContainerProviderKind::Podman {
+        "/v1.40/version"
+    } else {
+        "/version"
+    };
+    let (code, body) = unix_http_request(endpoint, "GET", version_path)?;
+    if code != 200 {
+        bail!("API negotiation returned HTTP {code}");
+    }
+    let value: Value = serde_json::from_str(&body)?;
+    let parse = |s: &str| -> Result<(u32, u32)> {
+        let (major, minor) = s.split_once('.').context("invalid API version")?;
+        Ok((major.parse()?, minor.parse()?))
+    };
+    let offered = parse(
+        value
+            .get("ApiVersion")
+            .and_then(Value::as_str)
+            .context("missing API version")?,
+    )?;
+    let minimum = parse(
+        value
+            .get("MinAPIVersion")
+            .and_then(Value::as_str)
+            .unwrap_or("1.25"),
+    )?;
+    let selected = offered.min((1, 47));
+    if selected < minimum || selected < (1, 25) {
+        bail!("daemon API version is unsupported");
+    }
+    Ok((
+        format!("/v{}.{}", selected.0, selected.1),
+        selected >= (1, 47),
+    ))
+}
+
+fn safe_object_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "unknown"
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-:".contains(&c))
+}
+
+fn delete_reviewed_artifact(
+    endpoint: &str,
+    prefix: &str,
+    build_ids_supported: bool,
+    target: &ContainerArtifact,
+) -> Result<u64> {
+    if !safe_object_id(&target.id) {
+        bail!("invalid daemon object ID");
+    }
+    let id = &target.id;
+    let (method, path) = match target.kind {
+        ContainerCacheKind::BuildKitCache => {
+            if !build_ids_supported {
+                bail!("API cannot safely prune build cache by reviewed ID (requires API 1.47)");
+            }
+            // Percent-encode the JSON to keep IDs from changing query semantics.
+            let filters = serde_json::json!({ "id": [id] }).to_string();
+            let encoded: String = filters.bytes().map(|b| format!("%{b:02X}")).collect();
+            (
+                "POST",
+                format!("{prefix}/build/prune?all=true&filters={encoded}"),
+            )
+        }
+        ContainerCacheKind::DanglingImageLayer => (
+            "DELETE",
+            format!("{prefix}/images/{id}?force=false&noprune=true"),
+        ),
+        ContainerCacheKind::AnonymousVolume => {
+            ("DELETE", format!("{prefix}/volumes/{id}?force=false"))
+        }
+        ContainerCacheKind::StoppedContainer => (
+            "DELETE",
+            format!("{prefix}/containers/{id}?force=false&v=false"),
+        ),
+    };
+    let (status, body) = unix_http_request(endpoint, method, &path)?;
+    match target.kind {
+        ContainerCacheKind::BuildKitCache => {
+            if status != 200 {
+                bail!("HTTP {status}: {body}");
+            }
+            let response: Value = serde_json::from_str(&body)?;
+            let deleted = response
+                .get("CachesDeleted")
+                .and_then(Value::as_array)
+                .context("missing CachesDeleted result")?;
+            if !deleted.iter().all(|v| v.as_str() == Some(id)) {
+                bail!("daemon deleted unexpected build-cache IDs");
+            }
+            if deleted.is_empty() {
+                bail!("build cache was retained by daemon");
+            }
+            response
+                .get("SpaceReclaimed")
+                .and_then(Value::as_u64)
+                .context("missing SpaceReclaimed result")
+        }
+        ContainerCacheKind::DanglingImageLayer => {
+            if status != 200 {
+                bail!("HTTP {status}: {body}");
+            }
+            let response: Value = serde_json::from_str(&body)?;
+            if !response.as_array().is_some_and(|items| {
+                items.iter().any(|v| {
+                    v.get("Deleted").and_then(Value::as_str) == Some(id)
+                        || (id.starts_with("sha256:")
+                            && v.get("Deleted").and_then(Value::as_str)
+                                == id.strip_prefix("sha256:"))
+                })
+            }) {
+                bail!("image deletion was not confirmed by daemon");
+            }
+            Ok(0)
+        }
+        _ => {
+            if status != 204 {
+                bail!("HTTP {status}: {body}");
+            }
+            // DELETE confirms removal but does not report physically reclaimed bytes.
+            Ok(0)
+        }
+    }
+}
+
 fn prune_docker_compatible_socket(
     provider: ContainerProviderKind,
     endpoint: &str,
     opts: &ContainerScanOptions,
     dry_run: bool,
 ) -> ContainerPruneReport {
-    let scan_rep = scan_docker_compatible_socket(provider, endpoint, opts);
-    if !scan_rep.available {
-        return ContainerPruneReport {
-            provider,
-            endpoint: endpoint.to_string(),
-            dry_run,
-            available: false,
-            message: scan_rep.status_message,
-            pruned_items: 0,
-            skipped_protected_items: 0,
-            reclaimed_bytes: 0,
-            formatted_reclaimed: "0 B".to_string(),
-            targets: Vec::new(),
-        };
-    }
-
-    let targets: Vec<ContainerArtifact> = scan_rep
+    let scan = scan_docker_compatible_socket(provider, endpoint, opts);
+    let targets: Vec<_> = scan
         .artifacts
         .iter()
         .filter(|a| a.reclaimable)
         .cloned()
         .collect();
-    let skipped_protected_items = scan_rep.artifacts.len().saturating_sub(targets.len());
-
-    if dry_run {
-        let total: u64 = targets.iter().map(|a| a.size_bytes).sum();
-        return ContainerPruneReport {
-            provider,
-            endpoint: endpoint.to_string(),
-            dry_run: true,
-            available: true,
-            message: format!(
-                "Dry-run preview: {} item(s) eligible ({} protected)",
-                targets.len(),
-                skipped_protected_items
-            ),
-            pruned_items: targets.len(),
-            skipped_protected_items,
-            reclaimed_bytes: total,
-            formatted_reclaimed: format_bytes(total),
-            targets,
-        };
-    }
-
-    let mut total_reclaimed = 0u64;
-    let mut messages = Vec::new();
-
-    if targets
-        .iter()
-        .any(|t| t.kind == ContainerCacheKind::BuildKitCache)
-    {
-        let build_path = if opts.include_all {
-            "/build/prune?all=true"
-        } else {
-            "/build/prune"
-        };
-        if let Ok((code, body)) = unix_http_request(endpoint, "POST", build_path)
-            && code < 400
-        {
-            if let Ok(val) = serde_json::from_str::<Value>(&body)
-                && let Some(reclaimed) = val.get("SpaceReclaimed").and_then(|v| v.as_u64())
-            {
-                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
-            }
-            messages.push("BuildKit cache pruned");
-        }
-    }
-
-    if targets
-        .iter()
-        .any(|t| t.kind == ContainerCacheKind::DanglingImageLayer)
-    {
-        let img_path = if opts.include_all {
-            "/images/prune?filters=%7B%22dangling%22%3A%5B%22false%22%5D%7D"
-        } else {
-            "/images/prune?filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D"
-        };
-        if let Ok((code, body)) = unix_http_request(endpoint, "POST", img_path)
-            && code < 400
-        {
-            if let Ok(val) = serde_json::from_str::<Value>(&body)
-                && let Some(reclaimed) = val.get("SpaceReclaimed").and_then(|v| v.as_u64())
-            {
-                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
-            }
-            messages.push("Dangling images pruned");
-        }
-    }
-
-    if targets
-        .iter()
-        .any(|t| t.kind == ContainerCacheKind::AnonymousVolume)
-    {
-        let vol_path = if opts.force_all {
-            "/volumes/prune?filters=%7B%22all%22%3A%5B%22true%22%5D%7D"
-        } else {
-            "/volumes/prune"
-        };
-        if let Ok((code, body)) = unix_http_request(endpoint, "POST", vol_path)
-            && code < 400
-        {
-            if let Ok(val) = serde_json::from_str::<Value>(&body)
-                && let Some(reclaimed) = val.get("SpaceReclaimed").and_then(|v| v.as_u64())
-            {
-                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
-            }
-            messages.push("Unattached volumes pruned");
-        }
-    }
-
-    if opts.include_all
-        && targets
-            .iter()
-            .any(|t| t.kind == ContainerCacheKind::StoppedContainer)
-        && let Ok((code, body)) = unix_http_request(endpoint, "POST", "/containers/prune")
-        && code < 400
-    {
-        if let Ok(val) = serde_json::from_str::<Value>(&body)
-            && let Some(reclaimed) = val.get("SpaceReclaimed").and_then(|v| v.as_u64())
-        {
-            total_reclaimed = total_reclaimed.saturating_add(reclaimed);
-        }
-        messages.push("Stopped containers pruned");
-    }
-
-    // Fallback to scanned estimate if mock/daemon returned 0 SpaceReclaimed
-    if total_reclaimed == 0 && !targets.is_empty() {
-        total_reclaimed = targets.iter().map(|t| t.size_bytes).sum();
-    }
-
-    ContainerPruneReport {
+    let mut report = ContainerPruneReport {
         provider,
-        endpoint: endpoint.to_string(),
-        dry_run: false,
-        available: true,
-        message: if messages.is_empty() {
-            "No reclaimable container artifacts".to_string()
-        } else {
-            messages.join(", ")
-        },
-        pruned_items: targets.len(),
-        skipped_protected_items,
-        reclaimed_bytes: total_reclaimed,
-        formatted_reclaimed: format_bytes(total_reclaimed),
+        endpoint: endpoint.to_owned(),
+        dry_run,
+        available: scan.available,
+        message: scan.status_message,
+        pruned_items: 0,
+        skipped_protected_items: scan.artifacts.len() - targets.len(),
+        reclaimed_bytes: 0,
+        formatted_reclaimed: "0 B".into(),
         targets,
+        errors: Vec::new(),
+    };
+    if !scan.available {
+        report.errors.push(report.message.clone());
+        return report;
     }
+    if dry_run {
+        report.pruned_items = report.targets.len();
+        report.reclaimed_bytes = report.targets.iter().map(|a| a.size_bytes).sum();
+        report.formatted_reclaimed = format_bytes(report.reclaimed_bytes);
+        report.message = "Dry-run estimates for eligible reviewed targets".into();
+        return report;
+    }
+    let (prefix, build_ids_supported) = match negotiated_api(endpoint, provider) {
+        Ok(api) => api,
+        Err(e) => {
+            report.errors.push(e.to_string());
+            report.message = format!("Pruning refused: {e}");
+            return report;
+        }
+    };
+    for target in &report.targets {
+        let fresh = scan_docker_compatible_socket(provider, endpoint, opts);
+        if !fresh.available
+            || !fresh
+                .artifacts
+                .iter()
+                .any(|a| a.id == target.id && a.kind == target.kind && a.reclaimable)
+        {
+            report.errors.push(format!(
+                "{}: eligibility changed or could not be verified",
+                target.id
+            ));
+            continue;
+        }
+        match delete_reviewed_artifact(endpoint, &prefix, build_ids_supported, target) {
+            Ok(bytes) => {
+                report.pruned_items += 1;
+                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(bytes);
+            }
+            Err(e) => report.errors.push(format!("{}: {e}", target.id)),
+        }
+    }
+    report.formatted_reclaimed = format_bytes(report.reclaimed_bytes);
+    report.message = format!(
+        "{} removals confirmed, {} errors. Reclaimed bytes include only daemon-reported amounts; individual DELETE responses omit byte counts",
+        report.pruned_items,
+        report.errors.len()
+    );
+    report
 }
 
 #[cfg(test)]
@@ -968,9 +1056,16 @@ mod tests {
                 let first_line = req.lines().next().unwrap_or("");
                 let mut parts = first_line.split_whitespace();
                 let method = parts.next().unwrap_or("");
-                let path = parts.next().unwrap_or("");
+                let raw_path = parts.next().unwrap_or("");
+                let path = if raw_path.starts_with("/v1.") {
+                    &raw_path[raw_path[1..].find('/').unwrap() + 1..]
+                } else {
+                    raw_path
+                };
 
-                if path == "/_ping" {
+                if path == "/version" {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ApiVersion\":\"1.47\"}");
+                } else if path == "/_ping" {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
                 } else if path.starts_with("/containers/json") {
                     let body = r#"[{"Id":"run1","State":"running","ImageID":"img_active","Mounts":[{"Name":"pg_data"}]}]"#;
@@ -992,7 +1087,7 @@ mod tests {
                             {"Id": "img_tagged", "RepoTags": ["node:22-alpine"], "Containers": 0, "Size": 80000000}
                         ],
                         "Volumes": [
-                            {"Name": anon_vol, "UsageData": {"RefCount": 0, "Size": 10485760}},
+                            {"Name": anon_vol, "Labels": {"com.docker.volume.anonymous": ""}, "UsageData": {"RefCount": 0, "Size": 10485760}},
                             {"Name": "named_db_vol", "UsageData": {"RefCount": 0, "Size": 50000000}}
                         ]
                     })
@@ -1005,31 +1100,24 @@ mod tests {
                     let _ = stream.write_all(resp.as_bytes());
                 } else if method == "POST" && path.starts_with("/build/prune") {
                     bp.store(true, Ordering::SeqCst);
-                    let body = r#"{"SpaceReclaimed":104857600}"#;
+                    let body = r#"{"CachesDeleted":["bc_stale"],"SpaceReclaimed":104857600}"#;
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
                         body.len(),
                         body
                     );
                     let _ = stream.write_all(resp.as_bytes());
-                } else if method == "POST" && path.starts_with("/images/prune") {
+                } else if method == "DELETE"
+                    && path == "/images/img_dangling?force=false&noprune=true"
+                {
                     ip.store(true, Ordering::SeqCst);
-                    let body = r#"{"SpaceReclaimed":20971520}"#;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
-                } else if method == "POST" && path.starts_with("/volumes/prune") {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\n\r\n[{\"Deleted\":\"img_dangling\"}]");
+                } else if method == "DELETE"
+                    && path == format!("/volumes/{}?force=false", "a".repeat(64))
+                {
                     vp.store(true, Ordering::SeqCst);
-                    let body = r#"{"SpaceReclaimed":10485760}"#;
-                    let resp = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
-                        body.len(),
-                        body
-                    );
-                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
                 } else if path == "/stop" {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
                     break;
@@ -1041,6 +1129,7 @@ mod tests {
         let opts = ContainerScanOptions {
             include_all: false,
             force_all: false,
+            include_volumes: true,
             provider_filter: Some(ContainerProviderKind::Docker),
             custom_sockets: vec![(ContainerProviderKind::Docker, ep.clone())],
         };
@@ -1087,13 +1176,180 @@ mod tests {
         let live = prune_container_caches(&opts, false);
         assert_eq!(live.len(), 1);
         assert!(!live[0].dry_run);
-        assert_eq!(live[0].reclaimed_bytes, 136_314_880);
+        assert_eq!(live[0].reclaimed_bytes, 104857600);
+        assert_eq!(live[0].pruned_items, 3);
+        assert!(live[0].errors.is_empty(), "{:?}", live[0].errors);
         assert!(build_pruned.load(Ordering::SeqCst));
         assert!(images_pruned.load(Ordering::SeqCst));
         assert!(volumes_pruned.load(Ordering::SeqCst));
 
         let _ = unix_http_request(&ep, "GET", "/stop");
         let _ = server.join();
+    }
+
+    #[cfg(unix)]
+    fn mock_prune_scenario(
+        api: &str,
+        image_response: (u16, &str),
+        volumes: bool,
+        change_eligibility: bool,
+        provider: ContainerProviderKind,
+    ) -> (ContainerPruneReport, Vec<String>) {
+        use std::os::unix::net::UnixListener;
+        use std::sync::{Arc, Mutex};
+        let tmp = tempfile::tempdir().unwrap();
+        let socket = tmp.path().join("engine.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let captured = requests.clone();
+        let api = api.to_owned();
+        let image_response = (image_response.0, image_response.1.to_owned());
+        let server = std::thread::spawn(move || {
+            let mut scans = 0;
+            for incoming in listener.incoming() {
+                let mut stream = incoming.unwrap();
+                let mut bytes = [0; 8192];
+                let n = stream.read(&mut bytes).unwrap();
+                let request = String::from_utf8_lossy(&bytes[..n]);
+                let line = request.lines().next().unwrap().to_owned();
+                captured.lock().unwrap().push(line.clone());
+                let raw_path = line.split_whitespace().nth(1).unwrap();
+                let path = if raw_path.starts_with("/v1.") {
+                    &raw_path[raw_path[1..].find('/').unwrap() + 1..]
+                } else {
+                    raw_path
+                };
+                let (status, body) = if path == "/stop" {
+                    stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                    break;
+                } else if path == "/_ping" {
+                    (200, "OK".to_owned())
+                } else if path == "/version" {
+                    (200, serde_json::json!({"ApiVersion": api}).to_string())
+                } else if path.starts_with("/containers/json") {
+                    (200, "[]".to_owned())
+                } else if path == "/system/df" {
+                    scans += 1;
+                    let used = change_eligibility && scans > 1;
+                    (200, serde_json::json!({
+                        "BuildCache": [{"ID":"cache1", "InUse":false,"Size":500}],
+                        "Images": [{"Id":"img1","RepoTags":[],"Containers":if used {1} else {0},"Size":100}],
+                        "Volumes": [
+                            {"Name":"a".repeat(64),"Labels":{"com.docker.volume.anonymous":""},"UsageData":{"RefCount":0,"Size":300}},
+                            {"Name":"b".repeat(64),"UsageData":{"RefCount":0,"Size":400}}
+                        ]
+                    }).to_string())
+                } else if path.contains("/build/prune?") {
+                    (
+                        200,
+                        r#"{"CachesDeleted":["cache1"],"SpaceReclaimed":0}"#.to_owned(),
+                    )
+                } else if path.contains("/images/img1?") {
+                    image_response.clone()
+                } else if path.contains("/volumes/") {
+                    assert!(
+                        path.contains(&"a".repeat(64)),
+                        "named hexadecimal volume must be preserved"
+                    );
+                    (204, String::new())
+                } else {
+                    (500, "unexpected request".to_owned())
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Result\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let endpoint = socket.to_str().unwrap();
+        let report = prune_docker_compatible_socket(
+            provider,
+            endpoint,
+            &ContainerScanOptions {
+                include_volumes: volumes,
+                ..Default::default()
+            },
+            false,
+        );
+        unix_http_request(endpoint, "GET", "/stop").unwrap();
+        server.join().unwrap();
+        let requests = requests.lock().unwrap().clone();
+        (report, requests)
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_prune_counts_confirmed_deletions_and_zero_bytes_across_providers() {
+        for provider in [
+            ContainerProviderKind::Docker,
+            ContainerProviderKind::Podman,
+            ContainerProviderKind::Colima,
+        ] {
+            let (report, requests) = mock_prune_scenario(
+                "1.47",
+                (200, r#"[{"Deleted":"img1"}]"#),
+                true,
+                false,
+                provider,
+            );
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            assert_eq!(report.pruned_items, 3);
+            assert_eq!(report.reclaimed_bytes, 0);
+            assert!(
+                requests
+                    .iter()
+                    .all(|r| !r.contains("/volumes/prune") && !r.contains("/images/prune"))
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_prune_preserves_unapproved_volumes_and_reports_partial_failures() {
+        for response in [(500, "engine failure"), (200, "malformed"), (200, "[]")] {
+            let (report, requests) = mock_prune_scenario(
+                "1.47",
+                response,
+                false,
+                false,
+                ContainerProviderKind::Docker,
+            );
+            assert_eq!(report.pruned_items, 1);
+            assert_eq!(report.reclaimed_bytes, 0);
+            assert_eq!(report.errors.len(), 1);
+            assert!(
+                requests
+                    .iter()
+                    .all(|r| !r.starts_with("DELETE /v1.47/volumes/"))
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_old_api_skips_unscoped_build_prune_and_rechecks_image_state() {
+        let (report, requests) = mock_prune_scenario(
+            "1.41",
+            (200, r#"[{"Deleted":"img1"}]"#),
+            true,
+            true,
+            ContainerProviderKind::Docker,
+        );
+        assert_eq!(report.pruned_items, 1);
+        assert_eq!(report.reclaimed_bytes, 0);
+        assert_eq!(report.errors.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|r| !r.starts_with("POST ") && !r.starts_with("DELETE /v1.41/images/"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|r| r.starts_with("DELETE /v1.41/volumes/"))
+        );
     }
 
     #[test]

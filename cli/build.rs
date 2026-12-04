@@ -13,6 +13,16 @@ use std::io::Error;
 include!("src/cli_def.rs");
 
 fn main() -> Result<(), Error> {
+    // Clap's deeply nested generated command tree can exceed the Windows
+    // default main-thread stack while rendering completions and the man page.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(generate_assets)?
+        .join()
+        .map_err(|_| Error::other("asset generation thread panicked"))?
+}
+
+fn generate_assets() -> Result<(), Error> {
     // Tell Cargo to re-run this script only when the CLI definition changes.
     println!("cargo:rerun-if-changed=src/cli_def.rs");
 

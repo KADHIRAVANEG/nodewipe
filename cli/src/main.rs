@@ -74,16 +74,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
     }
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(&config));
 
     let profile = map_profile_arg(cli.profile);
     if let Some(prof) = profile {
@@ -342,6 +333,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Some(Command::Workspace {
             path: sub_path,
             prune_caches,
+            cache_roots,
             max_age,
             dry_run,
             yes,
@@ -363,6 +355,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 dry_run,
                 yes,
                 global_daemons,
+                cache_roots,
             )
         }
         Some(Command::Backups {
@@ -445,6 +438,7 @@ fn cmd_containers(
             let opts = nodewipe_core::ContainerScanOptions {
                 include_all: all,
                 force_all: false,
+                include_volumes: false,
                 provider_filter,
                 custom_sockets: build_custom_sockets(socket),
             };
@@ -508,6 +502,7 @@ fn cmd_containers(
             dry_run,
             all,
             force_all,
+            volumes,
             yes,
             socket,
         } => {
@@ -528,13 +523,24 @@ fn cmd_containers(
             let opts = nodewipe_core::ContainerScanOptions {
                 include_all: all,
                 force_all,
+                include_volumes: volumes,
                 provider_filter,
                 custom_sockets: build_custom_sockets(socket),
             };
             let reports = nodewipe_core::prune_container_caches(&opts, dry_run);
+            let exit = if !dry_run
+                && (reports.is_empty()
+                    || reports
+                        .iter()
+                        .any(|report| !report.available || !report.errors.is_empty()))
+            {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&reports)?);
-                return Ok(ExitCode::SUCCESS);
+                return Ok(exit);
             }
 
             let mode_tag = if dry_run { " [DRY-RUN]" } else { "" };
@@ -545,7 +551,7 @@ fn cmd_containers(
             );
             if reports.is_empty() {
                 println!(" No reachable container runtimes found to prune.\n");
-                return Ok(ExitCode::SUCCESS);
+                return Ok(exit);
             }
 
             for rep in &reports {
@@ -558,9 +564,12 @@ fn cmd_containers(
                     rep.skipped_protected_items,
                     rep.formatted_reclaimed
                 );
+                for error in &rep.errors {
+                    eprintln!("  {error}");
+                }
             }
             println!();
-            Ok(ExitCode::SUCCESS)
+            Ok(exit)
         }
     }
 }
@@ -802,16 +811,7 @@ fn cmd_reclaim(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
     if let Some(prof) = profile {
         for kind in ArtifactKind::ALL {
             if !prof.includes_kind(*kind) && !exclude_kinds.contains(kind) {
@@ -1266,6 +1266,7 @@ fn cmd_workspace(
     dry_run: bool,
     yes: bool,
     global_daemons: bool,
+    cache_roots: Vec<PathBuf>,
 ) -> Result<ExitCode> {
     if prune_caches {
         if !dry_run && !yes {
@@ -1288,7 +1289,7 @@ fn cmd_workspace(
                 max_age_days: max_age,
                 dry_run,
                 include_global_caches: global_daemons,
-                extra_cache_roots: Vec::new(),
+                extra_cache_roots: cache_roots,
             })?;
 
         if json {
@@ -1579,16 +1580,7 @@ fn cmd_diff(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
 
     let opts = ScanOptions {
         root: path.to_path_buf(),
@@ -1640,9 +1632,7 @@ fn cmd_plan(
             };
 
             let mut exclude_kinds = Vec::new();
-            if let Some(defaults) = &config.default_exclude_types {
-                exclude_kinds.extend(parse_exclude_types(defaults)?);
-            }
+            exclude_kinds.extend(configured_excludes(config));
 
             let opts = ScanOptions {
                 root: scan_root.clone(),
@@ -2349,6 +2339,17 @@ fn type_help() -> String {
         .map(|k| k.slug())
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn configured_excludes(config: &nodewipe_core::Config) -> Vec<ArtifactKind> {
+    let mut kinds = Vec::new();
+    for value in config.default_exclude_types.as_deref().unwrap_or_default() {
+        match parse_exclude_types(std::slice::from_ref(value)) {
+            Ok(parsed) => kinds.extend(parsed),
+            Err(error) => eprintln!("warning: invalid config artifact type: {error} (skipping)"),
+        }
+    }
+    kinds
 }
 
 fn parse_exclude_types(raw: &[String]) -> Result<Vec<ArtifactKind>> {
@@ -3172,13 +3173,41 @@ fn cmd_delete(
         return Ok(ExitCode::FAILURE);
     }
 
-    print_risk_warnings(&paths);
+    if !json {
+        for path in &paths {
+            if let Ok(lines) = nodewipe_core::explain::cleanup_guidance(path, mode) {
+                for line in lines {
+                    eprintln!("{line}");
+                }
+            }
+        }
+    }
 
     if dry_run {
-        for p in &paths {
-            println!("would delete ({mode:?}): {}", p.display());
+        let preview: Vec<_> = paths.iter().map(|path| {
+            let error = nodewipe_core::deleter::validate_delete(path, mode)
+                .err().map(|e| e.to_string());
+            serde_json::json!({ "path": path, "mode": mode, "eligible": error.is_none(), "error": error })
+        }).collect();
+        if json {
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+        } else {
+            for item in &preview {
+                if item["eligible"] == true {
+                    println!(
+                        "would delete ({mode:?}): {}",
+                        item["path"].as_str().unwrap_or_default()
+                    );
+                } else {
+                    println!("skipped {}: {}", item["path"], item["error"]);
+                }
+            }
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(if preview.iter().any(|item| item["eligible"] == false) {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
 
     if !yes {
@@ -3255,16 +3284,6 @@ fn cmd_restore(archive: &Path, json: bool) -> Result<ExitCode> {
         Err(e) => {
             eprintln!("failed to restore {}: {e:#}", archive.display());
             Ok(ExitCode::FAILURE)
-        }
-    }
-}
-
-fn print_risk_warnings(paths: &[PathBuf]) {
-    for p in paths {
-        if let Some(kind) = nodewipe_core::classify_path(p)
-            && let Some(note) = kind.risk_note()
-        {
-            eprintln!("WARNING [{}] {}\n  {}\n", kind.label(), p.display(), note);
         }
     }
 }
@@ -3748,8 +3767,20 @@ mod tests {
         assert_eq!(code_tree, ExitCode::SUCCESS);
 
         // Test cmd_workspace
-        let code_ws =
-            cmd_workspace(root, true, true, true, true, false, 14, false, false, false).unwrap();
+        let code_ws = cmd_workspace(
+            root,
+            true,
+            true,
+            true,
+            true,
+            false,
+            14,
+            false,
+            false,
+            false,
+            Vec::new(),
+        )
+        .unwrap();
         assert_eq!(code_ws, ExitCode::SUCCESS);
     }
 
