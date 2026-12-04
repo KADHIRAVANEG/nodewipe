@@ -6,8 +6,8 @@
   <meta name="description" content="Find old dependencies and build artifacts, preview what you can reclaim, and clean up with nodewipe.">
   <title>nodewipe | Clean up your dev workspace</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
-  <script src="script.js" defer></script>
+  <link rel="stylesheet" href="styles.css?v=ee5c032">
+  <script src="script.js?v=ee5c032" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -15,6 +15,8 @@
     <a class="brand" href="./"><img src="logo.svg" width="36" height="36" alt="">nodewipe</a>
     <nav aria-label="Main navigation">
       <a href="#workflow">Workflow</a>
+      <a href="#features">Features</a>
+      <a href="#commands">Commands</a>
       <a href="#install">Install</a>
       <a href="https://github.com/KADHIRAVANEG/nodewipe">GitHub ↗</a>
     </nav>
@@ -32,7 +34,7 @@
       </div>
       <figure class="preview">
         <div class="window"><span>Terminal preview</span><code>nodewipe</code></div>
-        <a href="docs/screenshots/tui-main.png" aria-label="Open full-size terminal screenshot">
+        <a class="screenshot-link" href="docs/screenshots/tui-main.png" aria-label="Open full-size terminal screenshot">
           <img src="docs/screenshots/tui-main.png" width="1920" height="1080" alt="Nodewipe terminal interface listing detected development artifacts and their sizes">
         </a>
         <figcaption>Select the screenshot to view it at full size.</figcaption>
@@ -47,17 +49,46 @@
           <li><h3>Preview the cleanup</h3><p>Use a dry run to review proposed removals. Pin projects you want to protect.</p></li>
           <li><h3>Trash or archive</h3><p>Use the system trash where supported, or create an archive you can restore later.</p></li>
         </ol>
+        <p class="section-note">Trash recovery uses your operating system’s trash or recycle bin. Archive mode creates a backup you can restore with <code>nodewipe restore</code>. Permanent deletion creates no backup. Check that you can rebuild an artifact before removing it.</p>
       </div>
     </section>
 
+    <section class="wrap reference" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">What nodewipe can find</h2>
+      <dl class="reference-list">
+        <div><dt>JavaScript and web</dt><dd><code>node_modules</code>, framework caches, and workspace build output</dd></div>
+        <div><dt>Python</dt><dd>Virtual environments, bytecode, and pytest, mypy, and Ruff caches</dd></div>
+        <div><dt>Compiled projects</dt><dd>Rust <code>target</code>, Maven and Gradle output, Go caches, .NET output, and CMake build directories</dd></div>
+        <div><dt>Mobile and other tools</dt><dd>Xcode DerivedData, Android build caches, PHP dependencies, and more</dd></div>
+      </dl>
+      <p>Run <code>nodewipe types</code> for the full list supported by your installed version. <a href="https://github.com/KADHIRAVANEG/nodewipe#supported-ecosystems">Browse supported ecosystems on GitHub</a>.</p>
+    </section>
+
     <section class="wrap desktop-section" aria-labelledby="desktop-title">
-      <a class="desktop-preview" href="docs/screenshots/gui-overview.png" aria-label="Open full-size desktop screenshot">
+      <a class="desktop-preview screenshot-link" href="docs/screenshots/gui-overview.png" aria-label="Open full-size desktop screenshot">
         <img src="docs/screenshots/gui-overview.png" width="1920" height="1080" loading="lazy" alt="Nodewipe desktop app showing scan results and cleanup controls">
       </a>
       <div>
         <h2 id="desktop-title">The desktop app</h2>
         <p>Browse scan results and select what to clean in the graphical app. The terminal interface and CLI are available for keyboard navigation and scripts.</p>
         <a class="secondary" href="https://github.com/KADHIRAVANEG/nodewipe/releases/latest">View desktop downloads ↗</a>
+      </div>
+    </section>
+
+    <section class="workflow" id="commands" aria-labelledby="commands-title">
+      <div class="wrap reference">
+        <h2 id="commands-title">Common commands</h2>
+        <dl class="reference-list command-reference">
+          <div><dt><code>nodewipe scan .</code></dt><dd>List cleanup candidates in the current workspace.</dd></div>
+          <div><dt><code>nodewipe explain ./target</code></dt><dd>See why an artifact matched and how to rebuild it.</dd></div>
+          <div><dt><code>nodewipe reclaim 5GB --dry-run</code></dt><dd>Preview candidates for a disk space target.</dd></div>
+          <div><dt><code>nodewipe delete ./target --dry-run</code></dt><dd>Preview removing a specific artifact.</dd></div>
+          <div><dt><code>nodewipe pin add ./my-app</code></dt><dd>Protect a project from cleanup.</dd></div>
+          <div><dt><code>nodewipe doctor .</code></dt><dd>See where development tools are using disk space.</dd></div>
+          <div><dt><code>nodewipe workspace .</code></dt><dd>Inspect monorepo packages and shared artifacts.</dd></div>
+          <div><dt><code>nodewipe backups list</code></dt><dd>Find archives available for restore.</dd></div>
+        </dl>
+        <p>For recurring cleanups, use presets, ignore rules, and saved cleanup plans. Scans can export JSON for scripts and CI. <a href="https://github.com/KADHIRAVANEG/nodewipe#cli-cheat-sheet">Read the full CLI reference</a>.</p>
       </div>
     </section>
 
@@ -72,6 +103,10 @@
           <div class="command"><h3>npm</h3><pre><code>npm install -g @joker53/nodewipe</code></pre></div>
           <div class="command"><h3>Homebrew</h3><pre><code>brew install kadhiravaneg/nodewipe/nodewipe</code></pre></div>
           <div class="command"><h3>Cargo</h3><pre><code>cargo install nodewipe</code></pre></div>
+          <div class="command"><h3>Arch Linux</h3><pre><code>yay -S nodewipe</code></pre></div>
+          <div class="command"><h3>Scoop</h3><pre><code>scoop bucket add nodewipe https://github.com/KADHIRAVANEG/scoop-nodewipe
+scoop install nodewipe</code></pre></div>
+          <p>For native downloads, Docker, or the GitHub Action, see the <a href="https://github.com/KADHIRAVANEG/nodewipe#installation">installation guide</a>.</p>
           <p id="copy-status" class="sr-only" role="status"></p>
         </div>
       </div>
@@ -83,7 +118,12 @@
       <a href="https://github.com/KADHIRAVANEG/nodewipe#readme">Documentation</a>
       <a href="https://github.com/KADHIRAVANEG/nodewipe/releases">Releases</a>
       <a href="https://github.com/KADHIRAVANEG/nodewipe/security">Security</a>
+      <a href="https://github.com/KADHIRAVANEG/nodewipe/blob/main/LICENSE">MIT License</a>
     </nav>
   </footer>
+  <dialog id="screenshot-preview" aria-label="Screenshot preview">
+    <form method="dialog"><button type="submit" aria-label="Close screenshot" autofocus>×</button></form>
+    <img alt="">
+  </dialog>
 </body>
 </html>
