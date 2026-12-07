@@ -558,3 +558,22 @@ or release execution.
   PR run is https://github.com/KADHIRAVANEG/nodewipe/actions/runs/47164530737;
   its security job passed, and OS jobs were still running at the last check.
   No complete green native matrix or release publication is claimed yet.
+
+### Release verification update — December 7, 2026
+
+- [x] Native Linux, Windows, and macOS CI passed for the hardening changes.
+  [Passing CI](https://github.com/KADHIRAVANEG/nodewipe/actions/runs/47768655486)
+- [x] v1.0.1 release verification, CLI and GUI builds, checksum verification,
+  provenance verification, and crates.io publication passed.
+  [Release run](https://github.com/KADHIRAVANEG/nodewipe/actions/runs/47772407915)
+- [x] Homebrew and Scoop manifests were pushed after the workflow token was
+  denied access to the tap repositories.
+- [x] AUR v1.0.1-1 was pushed as commit 5775099.
+- [ ] Publish @joker53/nodewipe v1.0.1 to npm.
+- [ ] Submit the prepared v1.0.1 Winget manifest.
+- [ ] Verify live Colima and the remaining supported container API versions.
+- [ ] Exercise packaged GUI installation and uninstallation on native hosts.
+
+The three broad verification items above retain their unchecked state for the
+remaining packaged installation and container coverage. The December 3 record
+describes historical results. Release publication and native CI have since passed.

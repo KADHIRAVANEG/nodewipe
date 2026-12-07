@@ -19,8 +19,8 @@
   [![Medium Story](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-000000?style=for-the-badge&logo=medium&logoColor=white)](https://medium.com/@kadhiravanegk/reclaiming-80-gb-of-invisible-dev-bloat-building-nodewipe-in-rust-f0ab0f56024b?sharedUserId=kadhiravanegk)
   [![DEV.to](https://img.shields.io/badge/DEV.to-Architecture_Deep_Dive-0a0a0a?style=for-the-badge&logo=devdotto&logoColor=white)](https://dev.to/joker53/reclaiming-80-gb-of-invisible-dev-bloat-building-nodewipe-in-rust-2icg)
   [![npm downloads](https://img.shields.io/npm/dt/@joker53/nodewipe?style=for-the-badge&color=22c55e&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
-  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.0-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
-  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.0-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
+  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.1-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
+  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.1-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
   [![Winget](https://img.shields.io/badge/Winget-v1.0.0-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/microsoft/winget-pkgs/pull/486270)
   [![AUR](https://img.shields.io/aur/version/nodewipe?style=for-the-badge&color=1793d1&logo=arch-linux&logoColor=white&label=AUR)](https://aur.archlinux.org/packages/nodewipe)
   [![npm](https://img.shields.io/npm/v/@joker53/nodewipe?style=for-the-badge&color=cb3837&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
@@ -74,6 +74,24 @@
 ---
 
 <a id="installation"></a>
+## v1.0.1 release status
+
+The [v1.0.1 release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1)
+includes cleanup validation, recovery guidance, native platform fixes, stricter
+installer checksums, and verified release provenance.
+
+| Channel | Availability as of December 7, 2026 |
+|---------|-------------------------------------|
+| GitHub downloads | v1.0.1 CLI binaries and desktop bundles, with SHA256SUMS |
+| crates.io | v1.0.1 for nodewipe and nodewipe-core |
+| Homebrew and Scoop | v1.0.1 manifests published |
+| AUR | v1.0.1-1 pushed; package listing metadata may take time to refresh |
+| npm | v1.0.0 remains published; v1.0.1 publication is pending |
+| Winget | v1.0.1 manifest prepared in release assets; registry submission remains pending |
+
+To install v1.0.1 now, use Cargo, Homebrew, Scoop, AUR, or GitHub downloads.
+The npm commands below install the version currently published on npm.
+
 ## Installation
 
 Choose your preferred installation method:
@@ -327,7 +345,7 @@ nodewipe pin remove ~/Projects/critical-client-app
 Need to free up a specific amount of disk space quickly? Want repeatable one-command cleanups for your developer setup? `nodewipe` provides intelligent budget-guided reclamation and saved workflow presets:
 
 ### 1. Storage Budget Reclaim (`nodewipe reclaim <TARGET>`)
-Target an exact storage amount (e.g. `10GB`, `500MB`). `nodewipe` evaluates risk scores, prioritizing zero-download local compiler rebuilds (like Rust `target/` or Go build cache) over remote dependency downloads, factoring in source staleness and Git branch merge status:
+Choose a storage target (e.g. `10GB`, `500MB`). Proposed savings are estimates. `nodewipe` evaluates risk scores, prioritizing zero-download local compiler rebuilds (like Rust `target/` or Go build cache) over remote dependency downloads, factoring in source staleness and Git branch merge status:
 
 ```bash
 # Preview what would be deleted to free up 10 GB (dry-run)

@@ -17,8 +17,8 @@
   [![GitHub stars](https://img.shields.io/github/stars/KADHIRAVANEG/nodewipe?style=for-the-badge&color=eab308&logo=github)](https://github.com/KADHIRAVANEG/nodewipe/stargazers)
   [![Medium Story](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-000000?style=for-the-badge&logo=medium&logoColor=white)](https://medium.com/@kadhiravanegk/reclaiming-80-gb-of-invisible-dev-bloat-building-nodewipe-in-rust-f0ab0f56024b?sharedUserId=kadhiravanegk)
   [![npm downloads](https://img.shields.io/npm/dt/@joker53/nodewipe?style=for-the-badge&color=22c55e&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
-  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.0-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
-  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.0-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
+  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.1-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
+  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.1-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
   [![Winget](https://img.shields.io/badge/Winget-v1.0.0-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/microsoft/winget-pkgs/pull/486270)
   [![AUR](https://img.shields.io/aur/version/nodewipe?style=for-the-badge&color=1793d1&logo=arch-linux&logoColor=white&label=AUR)](https://aur.archlinux.org/packages/nodewipe)
   [![npm](https://img.shields.io/npm/v/@joker53/nodewipe?style=for-the-badge&color=cb3837&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
@@ -54,7 +54,7 @@
 * **Blazingly Fast**: Parallel directory traversal and physical filesystem block analysis (`st_blocks * 512`) powered by `rayon`. Scans hundreds of thousands of folders in seconds.
 * **39+ Artifact Kinds Across 25+ Ecosystems**: Not just `node_modules` — handles Rust `target/`, Python `venv` / caches, C/C++ & Native (CMake, Ninja, Zig, Elixir, Meson), modern web (Astro, SvelteKit, Nuxt, Docusaurus, Vite, Playwright, Cypress, Yarn offline cache, pnpm `.ignored`), AI/ML models (Hugging Face, Ollama, PyTorch, Triton), Mobile & Apple (Xcode DerivedData, SwiftPM, CocoaPods, Gradle cache, Android cache), Java Maven & Gradle, Go caches, .NET `bin/obj`, PHP `vendor`, Next.js, and Turborepo.
 * **Decision Intelligence & Directory Inspector**: `nodewipe explain <path>` (or <kbd>e</kbd> in TUI) provides clear explanations for each result: why it matched, whether it can be recreated, git branch staleness, risk rating, and exact recovery command.
-* **Targeted Reclaim Engine**: Free up an exact storage budget (`nodewipe reclaim 10GB`) with risk scoring, prioritizing zero-download local rebuilds first.
+* **Targeted Reclaim Engine**: Preview cleanup candidates for a storage target with `nodewipe reclaim 10GB --dry-run`. Risk scoring can prioritize artifacts that rebuild locally.
 * **Named Profiles & Saved Presets**: Intent-driven cleanups (`--profile build-outputs`, `old-dependencies`, `large-models`) and reusable saved workflows (`nodewipe preset save/run`).
 * **Storage Explorer & Drill-Down**: Inspect internal layout of massive artifacts (`nodewipe tree <path>` or <kbd>v</kbd> in TUI) to see which subpackages, incremental builds, or caches consume disk space.
 * **Project Activity Timeline**: Correlate Source modification vs Git commits vs Build output timestamps (`nodewipe timeline <path>`) to differentiate fresh builds from abandoned ones.
@@ -62,7 +62,7 @@
 * **Backup Manager, Scan Diffs & Declarative Plans**: List, prune, and restore archives (`nodewipe backups`), track storage drift between scan snapshots (`nodewipe diff`), and generate reviewable TOML/JSON cleanup plans (`nodewipe plan`).
 * **Extensibility & Custom Rules**: Define user/team-specific artifact rules (`.nodewipe.toml` / `nodewipe rules init/check/test`) and browse the full catalog of 39+ artifact kinds (`nodewipe rules list`).
 * **Project Pinning Protection**: Mark active projects as pinned (`nodewipe pin add` or <kbd>p</kbd> in TUI). Pinned projects and all their artifacts are strictly locked and refused by the deletion engine.
-* **Zero-Risk Excision & CoW Archiving**: Moves to OS Trash by default. Supports instant Copy-on-Write (`reflink`) snapshotting on Btrfs/XFS/APFS with 0ms overhead, with automatic fallback to compressed `.tar.gz` archiving.
+* **Trash and Recoverable Archives**: Moves artifacts to the OS trash by default. Archive mode uses copy-on-write snapshots where supported, with a compressed `.tar.gz` fallback.
 * **Interactive TUI with Dry-Run Mode**: Full keyboard navigation, multi-select, and instant dry-run simulation (<kbd>P</kbd>) before touching a single byte.
 * **System Doctor**: `nodewipe doctor ~` analyzes disk-hog distribution across every toolchain and identifies abandoned build outputs.
 * **Monorepo & Workspace Aware**: Automatically groups nested packages and monorepo roots (`pnpm`, `Cargo`, `Turborepo`, `Nx`) with interactive expand/collapse.
@@ -72,6 +72,24 @@
 ---
 
 <a id="installation"></a>
+## v1.0.1 release status
+
+The [v1.0.1 release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1)
+includes cleanup validation, recovery guidance, native platform fixes, stricter
+installer checksums, and verified release provenance.
+
+| Channel | Availability as of December 7, 2026 |
+|---------|-------------------------------------|
+| GitHub downloads | v1.0.1 CLI binaries and desktop bundles, with SHA256SUMS |
+| crates.io | v1.0.1 for nodewipe and nodewipe-core |
+| Homebrew and Scoop | v1.0.1 manifests published |
+| AUR | v1.0.1-1 pushed; package listing metadata may take time to refresh |
+| npm | v1.0.0 remains published; v1.0.1 publication is pending |
+| Winget | v1.0.1 manifest prepared in release assets; registry submission remains pending |
+
+To install v1.0.1 now, use Cargo, Homebrew, Scoop, AUR, or GitHub downloads.
+The npm commands below install the version currently published on npm.
+
 ## Installation
 
 Choose your preferred installation method:
@@ -318,7 +336,7 @@ nodewipe pin remove ~/Projects/critical-client-app
 Need to free up a specific amount of disk space quickly? Want repeatable one-command cleanups for your developer setup? `nodewipe` provides intelligent budget-guided reclamation and saved workflow presets:
 
 ### 1. Storage Budget Reclaim (`nodewipe reclaim <TARGET>`)
-Target an exact storage amount (e.g. `10GB`, `500MB`). `nodewipe` evaluates risk scores, prioritizing zero-download local compiler rebuilds (like Rust `target/` or Go build cache) over remote dependency downloads, factoring in source staleness and Git branch merge status:
+Choose a storage target (e.g. `10GB`, `500MB`). Proposed savings are estimates. `nodewipe` evaluates risk scores, prioritizing zero-download local compiler rebuilds (like Rust `target/` or Go build cache) over remote dependency downloads, factoring in source staleness and Git branch merge status:
 
 ```bash
 # Preview what would be deleted to free up 10 GB (dry-run)

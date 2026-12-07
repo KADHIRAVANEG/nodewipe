@@ -16,6 +16,12 @@ npx @joker53/nodewipe
 Downloads a small prebuilt Rust binary for your platform (no compiling, no
 Rust toolchain needed) and runs the interactive scanner.
 
+## Publication status
+
+As of December 7, 2026, npm serves v1.0.0. Publication of this package at
+v1.0.1 is pending. The v1.0.1 native release is available from
+[GitHub releases](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1).
+
 ## What it finds
 
 - `node_modules` (npm / yarn / pnpm)
@@ -37,7 +43,7 @@ unrelated folder that happens to share the name is never touched.
 - **OS Trash Default**: Deletions move to your OS trash (recoverable) unless you specify `--mode permanent` or `--mode archive`.
 - **Decision Intelligence**: Run `nodewipe explain <path>` (or press `e` in the TUI) to inspect why a folder matched, assess risk, and get the exact command needed to rebuild it.
 - **Active Project Pinning**: Run `nodewipe pin add <path>` (or press `p` in the TUI) to lock active projects. Pinned paths are protected from deletion.
-- **Targeted Storage Budget**: Free up specific space amounts with `nodewipe reclaim 10GB` prioritizing zero-download local rebuilds first.
+- **Targeted Storage Budget**: Preview candidates for a space target with `nodewipe reclaim 10GB --dry-run`. Savings are estimates.
 - **Cleanup Profiles & Presets**: Use `--profile build-outputs` or save reusable workflows with `nodewipe preset save`.
 - **Storage Explorer & Timeline**: Inspect internal directory sizes (`nodewipe tree`) and timestamp activity (`nodewipe timeline`).
 - **Backups, Diffs & Plans**: Manage backup archives (`nodewipe backups`), measure scan drift (`nodewipe diff`), and generate declarative cleanup plans (`nodewipe plan`).
