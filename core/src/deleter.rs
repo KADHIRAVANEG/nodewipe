@@ -99,6 +99,13 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
                 );
             }
             let parent = path.parent().unwrap_or(path);
+            // tempfile publishes with a native Windows move. Use the
+            // canonical extended-length path for both sides of that move.
+            #[cfg(windows)]
+            let archive_parent = std::fs::canonicalize(parent)
+                .context("resolving archive parent for publication")?;
+            #[cfg(windows)]
+            let parent = archive_parent.as_path();
             let use_reflink = crate::reflink::supports_reflink(parent);
 
             let project = parent.file_name().unwrap_or_default().to_string_lossy();

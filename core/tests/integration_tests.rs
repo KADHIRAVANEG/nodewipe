@@ -1699,10 +1699,18 @@ fn test_dedupe_dry_run_and_execution() {
     let safe_stats = dedupe_paths(&[root.to_path_buf()], &safe_opts).unwrap();
     assert_eq!(safe_stats.duplicate_files_found, 1);
     // On systems without reflink (such as standard CI / ext4 / tmpfs), no hardlinks are forced
-    if !nodewipe_core::supports_reflink(root) {
-        assert_eq!(safe_stats.duplicate_files_linked, 0);
-        assert_eq!(safe_stats.reclaimed_bytes, 0);
+    if safe_stats.duplicate_files_linked == 1 {
+        // Reflinks keep writes independent. The hardlink option is only
+        // a fallback, so its inode assertions do not apply on this path.
+        assert_eq!(safe_stats.reclaimed_bytes, payload.len() as u64);
+        assert_eq!(fs::read(&file1).unwrap(), payload);
+        assert_eq!(fs::read(&file2).unwrap(), payload);
+        fs::write(&file1, b"edit after reflink").unwrap();
+        assert_eq!(fs::read(&file2).unwrap(), payload);
+        return;
     }
+    assert_eq!(safe_stats.duplicate_files_linked, 0);
+    assert_eq!(safe_stats.reclaimed_bytes, 0);
 
     // 3. Explicit opt-in: allow_hardlinks: true
     let hardlink_opts = DedupeOptions {
