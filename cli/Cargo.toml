@@ -17,7 +17,7 @@ name = "nodewipe"
 path = "src/main.rs"
 
 [dependencies]
-nodewipe-core = { path = "../core", version = "1.0.0" }
+nodewipe-core = { path = "../core", version = "1.0.1" }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

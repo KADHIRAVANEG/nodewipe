@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core", "cli", "gui/src-tauri"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 authors = ["KADHIRAVANEG <kadhiravanegk@gmail.com>"]
@@ -13,7 +13,7 @@ keywords = ["cleanup", "cli", "node_modules", "disk-space", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
-nodewipe-core = { path = "core", version = "1.0.0" }
+nodewipe-core = { path = "core", version = "1.0.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 walkdir = "2"
