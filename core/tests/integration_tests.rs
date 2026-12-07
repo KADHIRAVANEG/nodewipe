@@ -375,7 +375,7 @@ fn test_archive_and_restore_cycle() {
 
     // Restore from archive
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
     assert!(nm.exists());
     assert_eq!(fs::read(nm.join("hello.txt")).unwrap(), b"content");
 }
@@ -1277,7 +1277,10 @@ fn test_reflink_snapshot_and_restore_cycle() {
 
     // Restore from snapshot or archive
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, target);
+    assert_eq!(
+        restored.canonicalize().unwrap(),
+        target.canonicalize().unwrap()
+    );
     assert!(target.exists());
     assert_eq!(
         fs::read(target.join("my_binary")).unwrap(),
