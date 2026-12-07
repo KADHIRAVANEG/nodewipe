@@ -9,7 +9,7 @@
   </p>
 
   **The surgical, blazing-fast dev-environment cleaner written in Rust.**  
-  *Reclaim tens of gigabytes from orphaned `node_modules`, Rust `target/`, Python `venv`s, AI/ML model weights, and native/mobile build caches across 39+ ecosystems.*
+  *Reclaim tens of gigabytes from orphaned `node_modules`, Rust `target/`, Python `venv`s, AI/ML model weights, and native/mobile build caches across 39+ artifact kinds and 25+ language and toolchain ecosystems.*
 
   <br>
 
@@ -54,17 +54,17 @@
 ## Key Features
 
 * **Blazingly Fast**: Parallel directory traversal and physical filesystem block analysis (`st_blocks * 512`) powered by `rayon`. Scans hundreds of thousands of folders in seconds.
-* **39+ Ecosystems Covered**: Not just `node_modules` — handles Rust `target/`, Python `venv` / caches, C/C++ & Native (CMake, Ninja, Zig, Elixir, Meson), modern web (Astro, SvelteKit, Nuxt, Docusaurus, Vite, Playwright, Cypress, Yarn offline cache, pnpm `.ignored`), AI/ML models (Hugging Face, Ollama, PyTorch, Triton), Mobile & Apple (Xcode DerivedData, SwiftPM, CocoaPods, Gradle cache, Android cache), Java Maven & Gradle, Go caches, .NET `bin/obj`, PHP `vendor`, Next.js, and Turborepo.
+* **39+ Artifact Kinds Across 25+ Ecosystems**: Not just `node_modules` — handles Rust `target/`, Python `venv` / caches, C/C++ & Native (CMake, Ninja, Zig, Elixir, Meson), modern web (Astro, SvelteKit, Nuxt, Docusaurus, Vite, Playwright, Cypress, Yarn offline cache, pnpm `.ignored`), AI/ML models (Hugging Face, Ollama, PyTorch, Triton), Mobile & Apple (Xcode DerivedData, SwiftPM, CocoaPods, Gradle cache, Android cache), Java Maven & Gradle, Go caches, .NET `bin/obj`, PHP `vendor`, Next.js, and Turborepo.
 * **Decision Intelligence & Directory Inspector**: `nodewipe explain <path>` (or <kbd>e</kbd> in TUI) provides clear explanations for each result: why it matched, whether it can be recreated, git branch staleness, risk rating, and exact recovery command.
-* **Targeted Reclaim Engine**: Free up an exact storage budget (`nodewipe reclaim 10GB`) with risk scoring, prioritizing zero-download local rebuilds first.
+* **Targeted Reclaim Engine**: Preview cleanup candidates for a storage target with `nodewipe reclaim 10GB --dry-run`. Risk scoring can prioritize artifacts that rebuild locally.
 * **Named Profiles & Saved Presets**: Intent-driven cleanups (`--profile build-outputs`, `old-dependencies`, `large-models`) and reusable saved workflows (`nodewipe preset save/run`).
 * **Storage Explorer & Drill-Down**: Inspect internal layout of massive artifacts (`nodewipe tree <path>` or <kbd>v</kbd> in TUI) to see which subpackages, incremental builds, or caches consume disk space.
 * **Project Activity Timeline**: Correlate Source modification vs Git commits vs Build output timestamps (`nodewipe timeline <path>`) to differentiate fresh builds from abandoned ones.
 * **Deep Monorepo Workspace Analytics**: Multi-package rollups and deduplication insights (`nodewipe workspace <path>`) for pnpm, Cargo, Turborepo, Nx, and Lerna.
 * **Backup Manager, Scan Diffs & Declarative Plans**: List, prune, and restore archives (`nodewipe backups`), track storage drift between scan snapshots (`nodewipe diff`), and generate reviewable TOML/JSON cleanup plans (`nodewipe plan`).
-* **Extensibility & Custom Rules**: Define user/team-specific artifact rules (`.nodewipe.toml` / `nodewipe rules init/check/test`) and browse the full 39+ ecosystem catalog (`nodewipe rules list`).
+* **Extensibility & Custom Rules**: Define user/team-specific artifact rules (`.nodewipe.toml` / `nodewipe rules init/check/test`) and browse the full catalog of 39+ artifact kinds (`nodewipe rules list`).
 * **Project Pinning Protection**: Mark active projects as pinned (`nodewipe pin add` or <kbd>p</kbd> in TUI). Pinned projects and all their artifacts are strictly locked and refused by the deletion engine.
-* **Zero-Risk Excision & CoW Archiving**: Moves to OS Trash by default. Supports instant Copy-on-Write (`reflink`) snapshotting on Btrfs/XFS/APFS with 0ms overhead, with automatic fallback to compressed `.tar.gz` archiving.
+* **Trash and Recoverable Archives**: Moves artifacts to the OS trash by default. Archive mode uses copy-on-write snapshots where supported, with a compressed `.tar.gz` fallback.
 * **Interactive TUI with Dry-Run Mode**: Full keyboard navigation, multi-select, and instant dry-run simulation (<kbd>P</kbd>) before touching a single byte.
 * **System Doctor**: `nodewipe doctor ~` analyzes disk-hog distribution across every toolchain and identifies abandoned build outputs.
 * **Monorepo & Workspace Aware**: Automatically groups nested packages and monorepo roots (`pnpm`, `Cargo`, `Turborepo`, `Nx`) with interactive expand/collapse.
@@ -361,7 +361,7 @@ Filter artifacts according to your immediate goal across `scan`, `doctor`, and `
 | Profile | Slug | Target Ecosystems | Description |
 |:---|:---:|:---|:---|
 | **Old Dependencies** | `old-dependencies` | `node_modules`, `venv`, `vendor`, `cocoapods` | Inactive dependencies (>60d) with remote lockfiles |
-| **Build Outputs** | `build-outputs` | `target`, `dist`, `bin`, `obj`, `build` | 100% locally recompilable outputs (0 network needed) |
+| **Build Outputs** | `build-outputs` | `target`, `dist`, `bin`, `obj`, `build` | Generated outputs, usually rebuilt locally when toolchains and dependencies are available |
 | **Large Models** | `large-models` | Hugging Face, Ollama, PyTorch, Triton | Gigabyte-scale AI/ML weights and compiler caches |
 | **Safe Sweep** | `safe-sweep` | Build outputs, pycache, pytest, ruff | Zero-risk local artifacts with zero remote re-downloads |
 
@@ -702,7 +702,7 @@ nodewipe plan apply cleanup.toml           # Execute approved cleanup plan
 nodewipe rules init                        # Scaffold starter .nodewipe.toml rules template
 nodewipe rules check                       # Validate custom rules syntax and directory safety
 nodewipe rules test <path>                 # Test path against active custom & built-in rules
-nodewipe rules list                        # List active rules and 39+ ecosystem catalog
+nodewipe rules list                        # List active rules and catalog of 39+ artifact kinds
 nodewipe doctor ~                          # Run system-wide disk-hog analysis
 nodewipe stats                             # Lifetime savings breakdown and bar chart
 nodewipe types                             # List all supported artifact types & slugs
@@ -712,6 +712,25 @@ nodewipe gui                               # Launch desktop GUI
 ```
 
 ---
+
+## Cleanup safety
+
+Review the detection reason, rebuild requirements, and restore instructions before
+confirming deletion. Trash recovery uses the OS trash or recycle bin. Archive
+recovery uses `nodewipe restore <backup-path>`. Permanent deletion creates no backup.
+Build tools may require network access when dependencies or toolchains are missing.
+
+Use `workspace --prune-caches --cache-root PATH --dry-run` to explicitly approve
+custom cache roots. Repository cache settings alone cannot approve arbitrary paths.
+
+Container pruning requires `--volumes` to remove volumes. Add `--force-all` only
+when intentionally approving unused named volumes. The engine rechecks reviewed
+IDs before deletion. BuildKit filtering requires Docker API 1.47 or later.
+Reported reclaimed bytes include only values confirmed by the daemon.
+
+Restart older daemons before using the updated stop command so their process
+identity can be recorded. See [the security policy](SECURITY.md) for supported
+versions and dependency advisory assessments.
 
 ## Configuration
 
@@ -738,36 +757,36 @@ default_exclude_types = ["venv", "rust_target"]
 
 ---
 
-## Performance & Architecture Comparison
+## Capabilities and Performance
 
-`nodewipe` is engineered from the ground up for modern, high-volume developer workspaces and multi-language stacks:
+The table describes the implemented nodewipe capabilities. Run `cargo test -p nodewipe-core --test benchmark_suite -- --nocapture` to measure the current engine on your filesystem.
 
-| Feature / Architecture | Legacy Node Cleaners | `nodewipe` |
-|---|:---:|:---:|
-| **Language & Engine** | Node.js (V8 runtime) | **Pure Rust (`rayon` multithreaded)** |
-| **Supported Ecosystems** | `node_modules` only | **39+ (Node, Rust, Python, Java, Go, .NET, PHP, Caches, AI/ML, Mobile, Native)** |
-| **Directory Inspector (`explain`)** | No | **Yes — Deep match rationale, git staleness, risk rating & recovery recipe** |
-| **Project Pinning Protection** | No | **Yes — `pin add/list/remove` with hard deleter lock (<kbd>p</kbd>)** |
-| **Recovery Recipes** | No | **Yes — Exact rebuild commands (`npm install`, `cargo build`, etc.)** |
-| **Targeted Budget Reclaim** | No | **`nodewipe reclaim <SIZE>` with risk ranking & preview** |
-| **Workflow Presets & Profiles** | No | **`nodewipe preset` & `--profile` intent-based filters** |
-| **Storage Explorer & Drill-Down** | No | **`nodewipe tree` / <kbd>v</kbd> (Internal size drill-down)** |
-| **Project Activity Timeline** | No | **`nodewipe timeline` (Source vs Git vs Build mtimes)** |
-| **Monorepo Workspace Analytics** | No | **`nodewipe workspace` (Package rollup & shared root analysis)** |
-| **Backup Archive Manager** | No | **`nodewipe backups list/prune/restore`** |
-| **Scan Diffs & Drift Tracking** | No | **`nodewipe diff` (Net disk growth & shrinkage)** |
-| **Declarative Cleanup Plans** | No | **`nodewipe plan create/view/apply` (TOML/JSON)** |
-| **Custom Rules & Extensibility** | No | **`nodewipe rules init/check/test/list` (`.nodewipe.toml`)** |
-| **Disk Size Accuracy** | Logical byte sum | **Physical cluster block calculation (`st_blocks`)** |
-| **Safety & Recovery** | Permanent unlink only | **OS Trash + Instant CoW Snapshot + Atomic `.tar.gz` Archiving** |
-| **Interactive Dry-Run** | No | **Yes — Real-time simulation toggle (<kbd>P</kbd>)** |
-| **Monorepo / Workspace Support**| Flat results flood screen | **Automatic grouping by workspace root with interactive collapse (<kbd>Tab</kbd>)** |
-| **Toolchain Rebuild** | No | **Yes — In-place dependency rebuild/reinstall (<kbd>b</kbd>)** |
-| **Age & Staleness Filtering** | No | **Yes — Interactive age cycling (<kbd>f</kbd>) & Git staleness flags** |
-| **Scriptable Headless Mode** | No | **`--json`, `--yes`, `--export csv/json`, exit codes** |
-| **System Doctor Analysis** | No | **`nodewipe doctor` (Ecosystem breakdown & staleness)** |
-| **Lifetime History Tracking** | No | **`nodewipe stats` (Dashboard & historical bar chart)** |
-| **Native Desktop App** | No | **Tauri v2 Desktop GUI (`nodewipe gui`)** |
+| Feature / Architecture | `nodewipe` |
+|---|:---:|
+| **Language & Engine** | **Pure Rust (`rayon` multithreaded)** |
+| **Supported Ecosystems** | **39+ artifact kinds across 25+ ecosystems (Node, Rust, Python, Java, Go, .NET, PHP, Caches, AI/ML, Mobile, Native)** |
+| **Directory Inspector (`explain`)** | **Yes — Deep match rationale, git staleness, risk rating & recovery recipe** |
+| **Project Pinning Protection** | **Yes — `pin add/list/remove` with hard deleter lock (<kbd>p</kbd>)** |
+| **Recovery Recipes** | **Yes — Exact rebuild commands (`npm install`, `cargo build`, etc.)** |
+| **Targeted Budget Reclaim** | **`nodewipe reclaim <SIZE>` with risk ranking & preview** |
+| **Workflow Presets & Profiles** | **`nodewipe preset` & `--profile` intent-based filters** |
+| **Storage Explorer & Drill-Down** | **`nodewipe tree` / <kbd>v</kbd> (Internal size drill-down)** |
+| **Project Activity Timeline** | **`nodewipe timeline` (Source vs Git vs Build mtimes)** |
+| **Monorepo Workspace Analytics** | **`nodewipe workspace` (Package rollup & shared root analysis)** |
+| **Backup Archive Manager** | **`nodewipe backups list/prune/restore`** |
+| **Scan Diffs & Drift Tracking** | **`nodewipe diff` (Net disk growth & shrinkage)** |
+| **Declarative Cleanup Plans** | **`nodewipe plan create/view/apply` (TOML/JSON)** |
+| **Custom Rules & Extensibility** | **`nodewipe rules init/check/test/list` (`.nodewipe.toml`)** |
+| **Disk Size Accuracy** | **Physical cluster block calculation (`st_blocks`)** |
+| **Safety & Recovery** | **OS Trash + Instant CoW Snapshot + Atomic `.tar.gz` Archiving** |
+| **Interactive Dry-Run** | **Yes — Real-time simulation toggle (<kbd>P</kbd>)** |
+| **Monorepo / Workspace Support**| **Automatic grouping by workspace root with interactive collapse (<kbd>Tab</kbd>)** |
+| **Toolchain Rebuild** | **Yes — In-place dependency rebuild/reinstall (<kbd>b</kbd>)** |
+| **Age & Staleness Filtering** | **Yes — Interactive age cycling (<kbd>f</kbd>) & Git staleness flags** |
+| **Scriptable Headless Mode** | **`--json`, `--yes`, `--export csv/json`, exit codes** |
+| **System Doctor Analysis** | **`nodewipe doctor` (Ecosystem breakdown & staleness)** |
+| **Lifetime History Tracking** | **`nodewipe stats` (Dashboard & historical bar chart)** |
+| **Native Desktop App** | **Tauri v2 Desktop GUI (`nodewipe gui`)** |
 
 ---
 

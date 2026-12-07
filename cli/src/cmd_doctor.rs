@@ -96,12 +96,16 @@ pub fn run(
         notification_sent = send_desktop_notification(title, &body);
     }
 
+    let daemon_cfg = nodewipe_core::DaemonConfig::default();
+    let daemon_status = nodewipe_core::check_daemon_status(&daemon_cfg);
+
     if json {
         let out = serde_json::json!({
             "report": report,
             "threshold_bytes": threshold_bytes,
             "threshold_exceeded": threshold_exceeded,
             "notification_sent": notification_sent,
+            "daemon": daemon_status,
         });
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(ExitCode::SUCCESS);
@@ -203,18 +207,38 @@ pub fn run(
     }
 
     println!();
+    if daemon_status.is_alive {
+        println!(
+            " Background Watcher: Active (PID {}) — watching {} workspace(s)",
+            daemon_status.pid,
+            daemon_status.watch_paths.len()
+        );
+    } else if daemon_status.is_stale_pid {
+        println!(
+            " Background Watcher: Stale PID (PID {} died). Run 'nodewipe daemon start' to restart.",
+            daemon_status.pid
+        );
+    } else {
+        println!(
+            " Background Watcher: Inactive (run 'nodewipe daemon start' for continuous disk pressure alerts)"
+        );
+    }
+
     if cfg!(target_os = "macos") || report.ecosystems.iter().any(|e| e.kind == "derived_data") {
-        println!(" Mobile / Apple tip:");
+        println!("\n Mobile / Apple tip:");
         println!(
             "    Run `xcrun simctl delete unavailable` to purge orphaned iOS simulator runtimes.\n"
         );
     }
 
-    println!(" Next steps:");
-    println!("    nodewipe scan --older-than 90d    # list stale artifacts");
-    println!("    nodewipe scan --older-than 90d --json | jq  # script-friendly");
-    println!("    nodewipe delete <path> --mode trash          # safe delete");
-    println!("    nodewipe doctor --install-service            # setup weekly background check");
+    println!("\n Next steps:");
+    println!("    nodewipe scan --older-than 90d               # list stale artifacts");
+    println!("    nodewipe scan --older-than 90d --json | jq     # script-friendly");
+    println!("    nodewipe delete <path> --mode trash             # safe delete");
+    println!(
+        "    nodewipe daemon start --threshold 25GB          # start real-time watcher daemon"
+    );
+    println!("    nodewipe doctor --install-service               # setup weekly background check");
     println!();
 
     Ok(ExitCode::SUCCESS)
@@ -364,6 +388,14 @@ fn install_background_service(threshold: &str) -> Result<()> {
 }
 
 pub fn build_systemd_service_content(exe_path: &Path, threshold: &str) -> String {
+    let safe_exe = sanitize_notification_text(&exe_path.display().to_string())
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "$$");
+    let safe_threshold = sanitize_notification_text(threshold)
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "$$");
     format!(
         "[Unit]\n\
          Description=nodewipe periodic doctor disk space check\n\
@@ -371,8 +403,7 @@ pub fn build_systemd_service_content(exe_path: &Path, threshold: &str) -> String
          [Service]\n\
          Type=oneshot\n\
          ExecStart=\"{}\" doctor --notify --threshold {}\n",
-        exe_path.display(),
-        threshold
+        safe_exe, safe_threshold
     )
 }
 
@@ -595,5 +626,16 @@ mod tests {
         assert!(content.contains(
             "ExecStart=\"/opt/Developer Tools/bin/nodewipe\" doctor --notify --threshold 20GB"
         ));
+    }
+
+    #[test]
+    fn test_systemd_service_content_blocks_directive_injection() {
+        let exe = Path::new("/tmp/nodewipe\nExecStartPost=/bin/sh");
+        let content = build_systemd_service_content(exe, "20GB\r\nUser=root");
+        assert!(
+            !content
+                .lines()
+                .any(|l| l.starts_with("ExecStartPost=") || l.starts_with("User="))
+        );
     }
 }

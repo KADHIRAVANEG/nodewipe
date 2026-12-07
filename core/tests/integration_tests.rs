@@ -375,7 +375,7 @@ fn test_archive_and_restore_cycle() {
 
     // Restore from archive
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
     assert!(nm.exists());
     assert_eq!(fs::read(nm.join("hello.txt")).unwrap(), b"content");
 }
@@ -436,7 +436,7 @@ fn test_archive_preserves_symlinks_without_dereference() {
     let archive_path = res.archive_path.expect("archive_path should be set");
 
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
 
     // Verify that the restored link is still a symlink, NOT dereferenced into a regular file
     let restored_link = nm.join("symlink.js");
@@ -707,7 +707,7 @@ fn test_restore_refuses_overwrite_on_broken_symlink() {
     // Cleanup broken symlink and restore must then succeed
     std::fs::remove_file(&nm).unwrap();
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
     assert!(nm.exists());
 }
 
@@ -1277,7 +1277,10 @@ fn test_reflink_snapshot_and_restore_cycle() {
 
     // Restore from snapshot or archive
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, target);
+    assert_eq!(
+        restored.canonicalize().unwrap(),
+        target.canonicalize().unwrap()
+    );
     assert!(target.exists());
     assert_eq!(
         fs::read(target.join("my_binary")).unwrap(),
@@ -1294,6 +1297,27 @@ fn test_reflink_snapshot_and_restore_cycle() {
         b"compiled machine code"
     );
     println!("Direct reflink stats: {:?}", stats);
+
+    // Verify CowCapabilities and parallel batch cloning on this mount
+    let caps = nodewipe_core::probe_cow_capabilities(&base);
+    println!("Workspace CoW Capabilities: {:?}", caps);
+    assert_eq!(caps.supported, can_reflink);
+    assert!(caps.cluster_size_bytes >= 4096);
+
+    let batch_pairs = vec![
+        (target.join("my_binary"), base.join("batch_my_binary")),
+        (target.join("cached.o"), base.join("batch_cached.o")),
+    ];
+    let batch_res = nodewipe_core::reflink_batch(&batch_pairs, true);
+    assert_eq!(batch_res.len(), 2);
+    for (i, r) in batch_res.into_iter().enumerate() {
+        let used_cow = r.unwrap();
+        assert_eq!(used_cow, can_reflink);
+        assert_eq!(
+            fs::read(&batch_pairs[i].1).unwrap(),
+            fs::read(&batch_pairs[i].0).unwrap()
+        );
+    }
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -1678,10 +1702,18 @@ fn test_dedupe_dry_run_and_execution() {
     let safe_stats = dedupe_paths(&[root.to_path_buf()], &safe_opts).unwrap();
     assert_eq!(safe_stats.duplicate_files_found, 1);
     // On systems without reflink (such as standard CI / ext4 / tmpfs), no hardlinks are forced
-    if !nodewipe_core::supports_reflink(root) {
-        assert_eq!(safe_stats.duplicate_files_linked, 0);
-        assert_eq!(safe_stats.reclaimed_bytes, 0);
+    if safe_stats.duplicate_files_linked == 1 {
+        // Reflinks keep writes independent. The hardlink option is only
+        // a fallback, so its inode assertions do not apply on this path.
+        assert_eq!(safe_stats.reclaimed_bytes, payload.len() as u64);
+        assert_eq!(fs::read(&file1).unwrap(), payload);
+        assert_eq!(fs::read(&file2).unwrap(), payload);
+        fs::write(&file1, b"edit after reflink").unwrap();
+        assert_eq!(fs::read(&file2).unwrap(), payload);
+        return;
     }
+    assert_eq!(safe_stats.duplicate_files_linked, 0);
+    assert_eq!(safe_stats.reclaimed_bytes, 0);
 
     // 3. Explicit opt-in: allow_hardlinks: true
     let hardlink_opts = DedupeOptions {

@@ -136,13 +136,51 @@ pub enum Command {
         #[arg(long, value_enum)]
         preset: Option<PresetArg>,
 
-        /// Export scan results to a file (JSON or CSV based on extension or content).
+        /// Export scan results to a file (JSON, CSV, or HTML based on extension).
         #[arg(long, value_name = "FILE")]
         export: Option<PathBuf>,
+
+        /// Output format for stdout (`table`, `json`, `csv`, or `html`).
+        #[arg(long, value_enum)]
+        format: Option<ScanFormat>,
 
         /// Save scan results as a baseline snapshot for future diff comparisons.
         #[arg(long, value_name = "FILE")]
         save_snapshot: Option<Option<PathBuf>>,
+    },
+
+    /// Generate a standalone, offline interactive HTML5 storage audit report.
+    ///
+    /// Scans the target directory and produces a self-contained HTML report with
+    /// an ecosystem breakdown donut chart, staleness timeline, and searchable table.
+    Report {
+        /// Directory to scan and report on (defaults to current directory).
+        #[arg(value_name = "PATH")]
+        path: Option<PathBuf>,
+
+        /// Output HTML file path (writes to stdout when omitted unless --open is set).
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+
+        /// Open the generated HTML report in the system default web browser.
+        #[arg(long)]
+        open: bool,
+
+        /// Only include artifacts at least this many megabytes in size.
+        #[arg(long, value_name = "MB")]
+        min_mb: Option<u64>,
+
+        /// Only include artifacts whose last modification is older than this (e.g. `30d`).
+        #[arg(long, value_name = "AGE")]
+        older_than: Option<String>,
+
+        /// Flag projects as stale when source files haven't been touched in this many days.
+        #[arg(long, value_name = "DAYS")]
+        stale_days: Option<u64>,
+
+        /// Preset to filter artifacts by development ecosystem.
+        #[arg(long, value_enum)]
+        preset: Option<PresetArg>,
     },
 
     /// Delete one or more artifact directories.
@@ -386,11 +424,35 @@ pub enum Command {
         path: PathBuf,
     },
 
-    /// Analyze monorepo workspaces and report member packages, artifact footprints, and shared dependencies.
+    /// Analyze monorepo workspaces and optionally prune stale computation/daemon caches.
     Workspace {
         /// Path to the monorepo root or child directory.
         #[arg(value_name = "PATH", default_value = ".")]
         path: PathBuf,
+
+        /// Prune stale Turborepo, Nx, Gradle, and Bazel computation caches.
+        #[arg(long)]
+        prune_caches: bool,
+
+        /// Explicitly approve a custom cache root for pruning (repeatable).
+        #[arg(long = "cache-root", value_name = "PATH", requires = "prune_caches")]
+        cache_roots: Vec<PathBuf>,
+
+        /// Maximum cache age in days to retain when --prune-caches is set.
+        #[arg(long, default_value_t = 14, value_name = "DAYS")]
+        max_age: u64,
+
+        /// Preview cache pruning without deleting any cache entries.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Skip confirmation requirement when pruning caches without --dry-run.
+        #[arg(short, long)]
+        yes: bool,
+
+        /// Include global user daemon caches (~/.gradle/caches, ~/.cache/bazel) when pruning.
+        #[arg(long)]
+        global_daemons: bool,
     },
 
     /// Manage, list, and prune .tar.gz and .snapshot backup archives.
@@ -429,6 +491,163 @@ pub enum Command {
         #[arg(value_name = "PATH")]
         path: Option<PathBuf>,
     },
+
+    /// Inspect and safely prune Docker, Podman, and Colima build caches, dangling layers, and anonymous volumes.
+    Containers {
+        #[command(subcommand)]
+        action: Option<ContainersAction>,
+
+        /// Filter to a specific container provider (`docker`, `podman`, `colima`).
+        #[arg(long, global = false, value_enum)]
+        provider: Option<ContainerProviderArg>,
+    },
+
+    /// Background real-time filesystem watcher and disk pressure alert service.
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq)]
+pub enum DaemonAction {
+    /// Start the background watcher daemon.
+    Start {
+        /// Directories to watch for disposable build artifacts (defaults to current dir or home).
+        #[arg(long = "watch-dir", value_name = "DIR")]
+        watch_dirs: Vec<PathBuf>,
+
+        /// Reclaimable artifact alert threshold (e.g. `25GB`, `500MB`).
+        #[arg(long, value_name = "SIZE", default_value = "25GB")]
+        threshold: String,
+
+        /// Minimum free disk space percentage before alerting (e.g. `15.0`).
+        #[arg(long, value_name = "PERCENT", default_value = "15.0")]
+        min_free_percent: f64,
+
+        /// Watcher evaluation interval in seconds.
+        #[arg(long, value_name = "SECS", default_value = "30")]
+        interval: u64,
+
+        /// Automatically deduplicate identical build artifacts using CoW reflinks.
+        #[arg(long)]
+        auto_dedupe: bool,
+
+        /// Run in foreground instead of detaching into the background.
+        #[arg(long)]
+        foreground: bool,
+    },
+
+    /// Stop any running nodewipe background daemon.
+    Stop,
+
+    /// Show current daemon status, watched paths, and health diagnostics.
+    Status {
+        /// Output status as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Perform an immediate disk pressure diagnostic check on workspaces.
+    Check {
+        /// Directories to check.
+        #[arg(long = "watch-dir", value_name = "DIR")]
+        watch_dirs: Vec<PathBuf>,
+
+        /// Reclaimable artifact alert threshold.
+        #[arg(long, value_name = "SIZE", default_value = "25GB")]
+        threshold: String,
+
+        /// Minimum free disk space percentage.
+        #[arg(long, value_name = "PERCENT", default_value = "15.0")]
+        min_free_percent: f64,
+
+        /// Send desktop notification if threshold exceeded.
+        #[arg(long)]
+        notify: bool,
+    },
+
+    /// Install or uninstall the background daemon as an OS-level service.
+    Service {
+        #[command(subcommand)]
+        action: DaemonServiceAction,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq)]
+pub enum DaemonServiceAction {
+    /// Install background daemon systemd user service (Linux) or launchd LaunchAgent (macOS).
+    Install {
+        /// Directories to watch.
+        #[arg(long = "watch-dir", value_name = "DIR")]
+        watch_dirs: Vec<PathBuf>,
+
+        /// Reclaimable artifact alert threshold.
+        #[arg(long, value_name = "SIZE", default_value = "25GB")]
+        threshold: String,
+
+        /// Minimum free disk space percentage.
+        #[arg(long, value_name = "PERCENT", default_value = "15.0")]
+        min_free_percent: f64,
+
+        /// Watcher evaluation interval in seconds.
+        #[arg(long, value_name = "SECS", default_value = "30")]
+        interval: u64,
+
+        /// Automatically deduplicate identical build artifacts using CoW reflinks.
+        #[arg(long)]
+        auto_dedupe: bool,
+    },
+
+    /// Uninstall background daemon service.
+    Uninstall,
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum ContainersAction {
+    /// Scan discovered Docker, Podman, and Colima sockets for reclaimable caches (default).
+    Scan {
+        /// Include unused tagged images and stopped containers.
+        #[arg(long)]
+        all: bool,
+
+        /// Explicit Unix socket path to inspect.
+        #[arg(long, value_name = "SOCKET")]
+        socket: Option<String>,
+    },
+    /// Safely prune dangling BuildKit caches, untagged image layers, and anonymous volumes.
+    Prune {
+        /// Preview eligible container caches without mutating daemon state.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Include unused tagged images and stopped containers.
+        #[arg(long)]
+        all: bool,
+
+        /// Explicitly approve deletion of unattached anonymous volumes.
+        #[arg(long)]
+        volumes: bool,
+
+        /// Allow pruning unattached named persistent volumes (requires --volumes).
+        #[arg(long, requires = "volumes")]
+        force_all: bool,
+
+        /// Skip confirmation prompt for non-interactive pruning.
+        #[arg(short, long)]
+        yes: bool,
+
+        /// Explicit Unix socket path to prune.
+        #[arg(long, value_name = "SOCKET")]
+        socket: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ContainerProviderArg {
+    Docker,
+    Podman,
+    Colima,
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -657,6 +876,18 @@ pub enum DeleteModeArg {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ScanFormat {
+    /// Human-readable terminal table (default).
+    Table,
+    /// Machine-readable JSON output.
+    Json,
+    /// RFC 4180 CSV spreadsheet output.
+    Csv,
+    /// Standalone interactive HTML5 audit report.
+    Html,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum SortKey {
     /// Sort by size, largest first (default).
     Size,
@@ -665,6 +896,10 @@ pub enum SortKey {
     Age,
     /// Sort alphabetically by Git branch name.
     Git,
+    /// Sort alphabetically by artifact ecosystem/kind label.
+    Ecosystem,
+    /// Sort alphabetically by path.
+    Path,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -723,4 +958,28 @@ pub enum IgnoreCommand {
         #[arg(value_name = "PATTERN")]
         pattern: String,
     },
+}
+
+#[cfg(test)]
+mod container_safety_tests {
+    use super::*;
+
+    #[test]
+    fn persistent_volumes_require_explicit_volume_approval() {
+        assert!(
+            Cli::try_parse_from(["nodewipe", "containers", "prune", "--force-all", "--yes"])
+                .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "nodewipe",
+                "containers",
+                "prune",
+                "--force-all",
+                "--volumes",
+                "--yes"
+            ])
+            .is_ok()
+        );
+    }
 }

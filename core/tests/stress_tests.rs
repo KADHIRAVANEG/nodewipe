@@ -52,7 +52,11 @@ fn test_stress_concurrent_archive_and_restore_cycle() {
 
             // 2. Restore archive concurrently
             let restored = restore(&archive_path).expect("Restore must succeed");
-            assert_eq!(restored, nm, "Restored path must match original path");
+            assert_eq!(
+                restored.canonicalize().unwrap(),
+                nm.canonicalize().unwrap(),
+                "Restored path must match original path"
+            );
             assert!(nm.exists(), "Restored directory must exist");
 
             // Verify payload integrity
@@ -189,6 +193,7 @@ fn test_stress_deeply_nested_unicode_and_hostile_characters() {
     fs::write(current.join("package.json"), r#"{"name": "deep-pkg"}"#).unwrap();
 
     // Create files with hostile characters
+    #[cfg(not(windows))]
     let hostile_names = [
         "regular.js",
         "with spaces and tabs\t.txt",
@@ -197,6 +202,16 @@ fn test_stress_deeply_nested_unicode_and_hostile_characters() {
         "--leading-dash.config",
         "quoted_\"double\"_'single'.json",
         "symbols_!@#%^&*()-_+=~.log",
+    ];
+    #[cfg(windows)]
+    let hostile_names = [
+        "regular.js",
+        "with spaces.txt",
+        "emoji_🚀_📦_🦀_日本語.dat",
+        "$DOLLAR_VAR.env",
+        "--leading-dash.config",
+        "quoted_'single'.json",
+        "symbols_!@#%^&()-_+=~.log",
     ];
 
     let mut total_expected_bytes = 0u64;

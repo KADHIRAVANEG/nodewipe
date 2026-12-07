@@ -41,7 +41,7 @@ unrelated folder that happens to share the name is never touched.
 - **Cleanup Profiles & Presets**: Use `--profile build-outputs` or save reusable workflows with `nodewipe preset save`.
 - **Storage Explorer & Timeline**: Inspect internal directory sizes (`nodewipe tree`) and timestamp activity (`nodewipe timeline`).
 - **Backups, Diffs & Plans**: Manage backup archives (`nodewipe backups`), measure scan drift (`nodewipe diff`), and generate declarative cleanup plans (`nodewipe plan`).
-- **Custom Rules & Catalog**: Define custom artifact rules (`nodewipe rules init/check/test`) and explore the 39+ ecosystem catalog (`nodewipe rules list`).
+- **Custom Rules & Catalog**: Define custom artifact rules (`nodewipe rules init/check/test`) and explore the catalog of 39+ artifact kinds (`nodewipe rules list`).
 - **Dry Run Simulation**: `--dry-run` (or press `P` in the TUI) previews deletion impact without touching anything.
 
 ## This package is CLI-only

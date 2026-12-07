@@ -98,7 +98,7 @@ pub fn analyze_artifact_rule(kind: ArtifactKind, path: &Path) -> (String, RiskLe
                 "npm"
             };
             (
-                format!("Detected as JavaScript/TypeScript dependencies ({pm_name}) because 'package.json' exists in the project root."),
+                format!("Detected as a dependency directory from the name 'node_modules' (inferred package manager {pm_name})."),
                 RiskLevel::Moderate,
                 format!("Safe to delete. Reinstalled from registry using your lockfile via '{pm_name} install'."),
             )
@@ -137,6 +137,16 @@ pub fn analyze_artifact_rule(kind: ArtifactKind, path: &Path) -> (String, RiskLe
             "Detected as Turborepo local task execution cache (.turbo).".into(),
             RiskLevel::Low,
             "Zero data loss risk. Turborepo will recompute task outputs when rerun.".into(),
+        ),
+        ArtifactKind::NxCache => (
+            "Detected as Nx monorepo computation cache (.nx).".into(),
+            RiskLevel::Low,
+            "Zero data loss risk. Nx will recompute cached targets or use `nx reset`.".into(),
+        ),
+        ArtifactKind::BazelCache => (
+            "Detected as Bazel build cache / output base.".into(),
+            RiskLevel::Low,
+            "Zero data loss risk if Bazel server is idle. Rebuilds from source targets.".into(),
         ),
         ArtifactKind::GenericDist => (
             "Detected as bundler distribution output (dist) beside a project package manifest.".into(),
@@ -254,6 +264,58 @@ pub fn explain_entry(entry: &Entry) -> Explanation {
         risk_description: risk_desc,
         is_pinned,
     }
+}
+
+/// Information shown before deleting a recognized artifact in any interface.
+pub fn cleanup_guidance(path: &Path, mode: crate::deleter::DeleteMode) -> Result<Vec<String>> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(path)
+    };
+    let path = absolute.as_path();
+    crate::deleter::validate_delete(path, mode)?;
+    let kind = classify_path(path).ok_or_else(|| anyhow::anyhow!("unrecognized artifact"))?;
+    let (reason, risk, _) = analyze_artifact_rule(kind, path);
+    let entry = Entry {
+        path: path.to_path_buf(),
+        kind,
+        size_bytes: 0,
+        package_manager: Some(detect_package_manager(path)),
+        last_modified: None,
+        workspace_root: None,
+        git_status: None,
+        custom_rule: None,
+    };
+    let network = match risk {
+        RiskLevel::Low => {
+            "Usually rebuilt locally. Toolchain or missing dependencies may require network access."
+        }
+        RiskLevel::Moderate | RiskLevel::Caution => {
+            "Rebuilding may require registry access and downloads. Check offline caches first."
+        }
+    };
+    let recovery = match mode {
+        crate::deleter::DeleteMode::Trash => {
+            "Restore the original directory through the OS trash or recycle bin."
+        }
+        crate::deleter::DeleteMode::Archive => {
+            "Restore the saved backup with nodewipe restore <backup-path> or the restore panel."
+        }
+        crate::deleter::DeleteMode::Permanent => {
+            "Permanent deletion has no backup. Rebuild only recreates generated content."
+        }
+    };
+    let rebuild = resolve_rebuild_plan(&entry)
+        .map(|p| format!("Rebuild command {:?} with arguments {:?} in {}", p.program, p.args, p.work_dir.display()))
+        .unwrap_or_else(|| "No automatic rebuild recipe is available. Confirm a recovery procedure before deleting.".into());
+    Ok(vec![
+        path.display().to_string(),
+        reason,
+        network.into(),
+        rebuild,
+        recovery.into(),
+    ])
 }
 
 /// Explains an arbitrary filesystem path.
@@ -387,7 +449,7 @@ mod tests {
         let explanation = explain_path(&nm_dir).expect("explain");
         assert_eq!(explanation.artifact_kind, ArtifactKind::NodeModules);
         assert_eq!(explanation.risk_level, RiskLevel::Moderate);
-        assert!(explanation.match_reason.contains("package.json"));
+        assert!(explanation.match_reason.contains("name 'node_modules'"));
     }
 
     #[test]
@@ -396,5 +458,18 @@ mod tests {
         assert_eq!(format_size(1024), "1 KB");
         assert_eq!(format_size(10 * 1024 * 1024), "10.0 MB");
         assert_eq!(format_size(2 * 1024 * 1024 * 1024), "2.00 GB");
+    }
+    #[test]
+    fn cleanup_guidance_resolves_relative_rebuild_working_directory() {
+        let cwd = std::env::current_dir().unwrap();
+        let tmp = tempfile::tempdir_in(&cwd).unwrap();
+        let artifact = tmp.path().join("node_modules");
+        std::fs::create_dir(&artifact).unwrap();
+        std::fs::write(tmp.path().join("package.json"), "{}").unwrap();
+        let relative = artifact.strip_prefix(&cwd).unwrap();
+        let lines = cleanup_guidance(relative, crate::deleter::DeleteMode::Trash).unwrap();
+        assert_eq!(lines[0], artifact.display().to_string());
+        assert!(lines.iter().any(|line| line.contains("Rebuild command")
+            && line.contains(&tmp.path().display().to_string())));
     }
 }

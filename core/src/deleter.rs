@@ -33,7 +33,7 @@ pub struct DeleteResult {
 /// directories) according to `mode`. Returns enough info for the caller to
 /// support "undo" for `Trash` (the OS trash already gives undo for free) and
 /// to report the archive location for `Archive`.
-pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteResult> {
+pub fn validate_delete(path: &Path, mode: DeleteMode) -> Result<std::fs::Metadata> {
     // Check if the path exists (or is a broken symlink)
     let meta = std::fs::symlink_metadata(path)
         .with_context(|| format!("path does not exist: {}", path.display()))?;
@@ -74,10 +74,19 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
         );
     }
 
+    if mode == DeleteMode::Archive && meta.file_type().is_symlink() {
+        anyhow::bail!("refusing to archive symlink {}", path.display());
+    }
+    Ok(meta)
+}
+
+pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteResult> {
+    let meta = validate_delete(path, mode)?;
     let is_symlink = meta.file_type().is_symlink();
 
     let archive_path = match mode {
         DeleteMode::Trash => {
+            revalidate_delete_identity(path, mode, &meta)?;
             trash::delete(path)
                 .with_context(|| format!("failed to move {} to trash", path.display()))?;
             None
@@ -90,68 +99,66 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
                 );
             }
             let parent = path.parent().unwrap_or(path);
+            // tempfile publishes with a native Windows move. Use the
+            // canonical extended-length path for both sides of that move.
+            #[cfg(windows)]
+            let archive_parent = std::fs::canonicalize(parent)
+                .context("resolving archive parent for publication")?;
+            #[cfg(windows)]
+            let parent = archive_parent.as_path();
             let use_reflink = crate::reflink::supports_reflink(parent);
 
+            let project = parent.file_name().unwrap_or_default().to_string_lossy();
+            let artifact = path.file_name().unwrap_or_default().to_string_lossy();
+            let prefix = format!("{project}-{}-backup-", artifact.trim_start_matches('.'));
             if use_reflink {
-                let mut last_err = None;
-                let mut final_snapshot = None;
-                for _ in 0..10 {
-                    let snapshot = snapshot_path_for(path);
-                    match crate::reflink::reflink_dir(path, &snapshot) {
-                        Ok(_) => {
-                            final_snapshot = Some(snapshot);
-                            break;
-                        }
-                        Err(e) => {
-                            let _ = std::fs::remove_dir_all(&snapshot);
-                            last_err = Some(e);
-                        }
-                    }
-                }
-                let snapshot = final_snapshot.ok_or_else(|| {
-                    last_err.unwrap_or_else(|| {
-                        anyhow::anyhow!("failed to create reflink snapshot for {}", path.display())
-                    })
-                })?;
-
-                if let Some(artifact_name) = path.file_name() {
-                    let _ = std::fs::write(
-                        snapshot.join(".nodewipe_snapshot_meta"),
-                        artifact_name.to_string_lossy().as_bytes(),
-                    );
-                }
+                let snapshot = tempfile::Builder::new()
+                    .prefix(".nodewipe_snapshot_stage-")
+                    .tempdir_in(parent)?;
+                crate::reflink::reflink_dir_into(path, snapshot.path())?;
+                std::fs::write(
+                    snapshot.path().join(".nodewipe_snapshot_meta"),
+                    artifact.as_bytes(),
+                )?;
+                let snapshot_path = parent.join(format!(
+                    "{prefix}{}.snapshot",
+                    snapshot
+                        .path()
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                ));
+                publish_snapshot(snapshot.path(), &snapshot_path)?;
+                revalidate_delete_identity(path, mode, &meta)?;
                 std::fs::remove_dir_all(path).with_context(|| {
                     format!("failed to remove {} after snapshotting", path.display())
                 })?;
-                Some(snapshot)
+                Some(snapshot_path)
             } else {
-                let mut last_err = None;
-                let mut final_archive = None;
-                for _ in 0..10 {
-                    let archive = archive_path_for(path);
-                    match create_archive(path, &archive) {
-                        Ok(()) => {
-                            final_archive = Some(archive);
-                            break;
-                        }
-                        Err(e) => {
-                            let _ = std::fs::remove_file(&archive);
-                            last_err = Some(e);
-                        }
-                    }
-                }
-                let archive = final_archive.ok_or_else(|| {
-                    last_err
-                        .unwrap_or_else(|| anyhow::anyhow!("failed to archive {}", path.display()))
-                })?;
-
+                let archive = tempfile::Builder::new()
+                    .prefix(".nodewipe_archive_stage-")
+                    .tempfile_in(parent)?;
+                create_archive(path, archive.reopen()?)?;
+                let archive_path = parent.join(format!(
+                    "{prefix}{}.tar.gz",
+                    archive
+                        .path()
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                ));
+                archive
+                    .persist_noclobber(&archive_path)
+                    .context("publishing completed archive")?;
+                revalidate_delete_identity(path, mode, &meta)?;
                 std::fs::remove_dir_all(path).with_context(|| {
                     format!("failed to remove {} after archiving", path.display())
                 })?;
-                Some(archive)
+                Some(archive_path)
             }
         }
         DeleteMode::Permanent => {
+            revalidate_delete_identity(path, mode, &meta)?;
             if is_symlink {
                 // If it's a symlink, delete the symlink itself without recursing into the target directory
                 #[cfg(unix)]
@@ -185,93 +192,68 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
     })
 }
 
-fn snapshot_path_for(artifact_path: &Path) -> PathBuf {
-    let parent = artifact_path.parent().unwrap_or(artifact_path);
-    let artifact_name = artifact_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("artifact")
-        .trim_start_matches('.');
-    let project_name = parent
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("project");
-
-    let base_name = format!("{project_name}-{artifact_name}-backup");
-    let initial = parent.join(format!("{base_name}.snapshot"));
-    if !initial.exists() {
-        return initial;
-    }
-
-    let now_nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let candidate = parent.join(format!("{base_name}-{now_nanos}.snapshot"));
-    if !candidate.exists() {
-        return candidate;
-    }
-
-    for i in 1..1000 {
-        let candidate = parent.join(format!("{base_name}-{now_nanos}-{i}.snapshot"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-
-    initial
-}
-
-fn archive_path_for(artifact_path: &Path) -> PathBuf {
-    let parent = artifact_path.parent().unwrap_or(artifact_path);
-    let artifact_name = artifact_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("artifact")
-        .trim_start_matches('.');
-    let project_name = parent
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("project");
-
-    let base_name = format!("{project_name}-{artifact_name}-backup");
-    let initial = parent.join(format!("{base_name}.tar.gz"));
-    if !initial.exists() {
-        return initial;
-    }
-
-    // Avoid silent overwriting if a backup already exists: generate a timestamped or indexed filename
-    let now_nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let candidate = parent.join(format!("{base_name}-{now_nanos}.tar.gz"));
-    if !candidate.exists() {
-        return candidate;
-    }
-
-    for i in 1..1000 {
-        let candidate = parent.join(format!("{base_name}-{now_nanos}-{i}.tar.gz"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-
-    initial
-}
-
-fn create_archive(src_dir: &Path, dest_tar_gz: &Path) -> Result<()> {
-    // Open with create_new to protect against TOCTOU race condition (FIND-05)
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest_tar_gz)
-        .with_context(|| {
-            format!(
-                "failed to create archive file (already exists or permission denied): {}",
-                dest_tar_gz.display()
+fn publish_snapshot(staged: &Path, destination: &Path) -> Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let src = std::ffi::CString::new(staged.as_os_str().as_bytes())?;
+        let dst = std::ffi::CString::new(destination.as_os_str().as_bytes())?;
+        #[cfg(target_os = "linux")]
+        let result = unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                src.as_ptr(),
+                libc::AT_FDCWD,
+                dst.as_ptr(),
+                libc::RENAME_NOREPLACE,
             )
-        })?;
+        };
+        #[cfg(target_os = "macos")]
+        let result = unsafe { libc::renamex_np(src.as_ptr(), dst.as_ptr(), libc::RENAME_EXCL) };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error())
+                .context("publishing snapshot without replacement");
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        // Windows rename refuses an existing destination directory.
+        std::fs::rename(staged, destination).context("publishing snapshot without replacement")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = (staged, destination);
+        anyhow::bail!("atomic snapshot publication is unavailable on this platform")
+    }
+}
+
+fn revalidate_delete_identity(
+    path: &Path,
+    mode: DeleteMode,
+    expected: &std::fs::Metadata,
+) -> Result<()> {
+    let current = validate_delete(path, mode)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        anyhow::ensure!(
+            current.dev() == expected.dev() && current.ino() == expected.ino(),
+            "target identity changed before deletion: {}",
+            path.display()
+        );
+    }
+    #[cfg(not(unix))]
+    anyhow::ensure!(
+        current.created().ok() == expected.created().ok()
+            && current.file_type() == expected.file_type(),
+        "target identity changed before deletion: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn create_archive(src_dir: &Path, file: File) -> Result<()> {
     let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
     let mut builder = tar::Builder::new(encoder);
 
@@ -634,4 +616,47 @@ fn restore_tar_gz(archive_path: &Path, dest_dir: &Path) -> Result<PathBuf> {
     })?;
 
     Ok(restored_path)
+}
+
+#[cfg(test)]
+mod archive_safety_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_publication_never_replaces_an_existing_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let staged = tmp.path().join("stage");
+        let destination = tmp.path().join("backup.snapshot");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(destination.join("valuable"), "preserve").unwrap();
+        assert!(publish_snapshot(&staged, &destination).is_err());
+        assert_eq!(
+            std::fs::read_to_string(destination.join("valuable")).unwrap(),
+            "preserve"
+        );
+        assert!(staged.is_dir());
+    }
+
+    #[test]
+    fn archive_creation_preserves_existing_backups_and_validates_preview() {
+        let tmp = tempfile::tempdir().unwrap();
+        let artifact = tmp.path().join("node_modules");
+        std::fs::create_dir(&artifact).unwrap();
+        std::fs::write(artifact.join("data"), "recoverable").unwrap();
+        let backup = tmp.path().join("existing-node_modules-backup.tar.gz");
+        std::fs::write(&backup, "existing backup").unwrap();
+        assert!(validate_delete(&artifact, DeleteMode::Archive).is_ok());
+        assert!(validate_delete(tmp.path(), DeleteMode::Permanent).is_err());
+        let result = delete(&artifact, DeleteMode::Archive, 11).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "existing backup");
+        let archived = result.archive_path.unwrap();
+        assert_ne!(archived, backup);
+        assert!(archived.exists());
+        restore(&archived).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(artifact.join("data")).unwrap(),
+            "recoverable"
+        );
+    }
 }

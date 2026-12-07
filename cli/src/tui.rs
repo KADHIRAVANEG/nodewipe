@@ -1,3 +1,5 @@
+pub mod treemap;
+
 use crate::cli_def::SortKey;
 use crate::sort_entries_by_key;
 use anyhow::Result;
@@ -17,7 +19,8 @@ use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::io::{Write, stdout};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -55,6 +58,8 @@ enum Stage {
     Restore,
     /// Shows ignored path patterns from .nodewipeignore
     Ignored,
+    /// Inspects Docker, Podman, and Colima build caches & volumes.
+    Containers,
     /// Active background deletion with progress bar.
     Deleting,
 }
@@ -145,6 +150,13 @@ fn format_age(last_modified: Option<SystemTime>) -> String {
     }
 }
 
+/// View mode for the Results stage: Tabular List vs Proportional Treemap Heatmap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TuiViewMode {
+    List,
+    Treemap,
+}
+
 /// A row in the Results list — either a workspace group header or a single artifact entry.
 #[derive(Clone)]
 enum ResultRow {
@@ -173,6 +185,7 @@ struct App {
     status: String,
     pending_action: Option<(Vec<usize>, DeleteMode)>,
     modal_text: Option<(String, Vec<String>, bool)>,
+    modal_scroll: u16,
     excluded_kinds: HashSet<ArtifactKind>,
     filter_cursor: usize,
     ignore_patterns: nodewipe_core::Gitignore,
@@ -203,6 +216,64 @@ struct App {
     min_bytes: u64,
     sort_key: SortKey,
     pinned_projects: Vec<nodewipe_core::PinnedProject>,
+    search_query: String,
+    search_active: bool,
+    rules_last_check: Instant,
+    rules_mtimes: HashMap<PathBuf, Option<SystemTime>>,
+    pub view_mode: TuiViewMode,
+    pub treemap_cursor: usize,
+    pub treemap_zoom_stack: Vec<treemap::TreemapZoomState>,
+    container_reports: Vec<nodewipe_core::ContainerScanReport>,
+    container_cursor: usize,
+    container_status: String,
+}
+
+pub fn fuzzy_match(pattern: &str, text: &str) -> bool {
+    let p = pattern.trim().to_lowercase();
+    if p.is_empty() {
+        return true;
+    }
+    let t = text.to_lowercase();
+    if t.contains(&p) {
+        return true;
+    }
+    let mut p_chars = p.chars();
+    let mut current = p_chars.next();
+    for c in t.chars() {
+        if let Some(target) = current {
+            if c == target {
+                current = p_chars.next();
+            }
+        } else {
+            return true;
+        }
+    }
+    current.is_none()
+}
+
+pub fn entry_matches_search(e: &Entry, query: &str) -> bool {
+    if query.trim().is_empty() {
+        return true;
+    }
+    let path_str = e.path.to_string_lossy();
+    if fuzzy_match(query, &path_str) {
+        return true;
+    }
+    if fuzzy_match(query, e.kind.label()) {
+        return true;
+    }
+    if let Some(git) = &e.git_status
+        && let Some(branch) = &git.branch
+        && fuzzy_match(query, branch)
+    {
+        return true;
+    }
+    if let Some(rule) = &e.custom_rule
+        && fuzzy_match(query, &rule.name)
+    {
+        return true;
+    }
+    false
 }
 
 impl App {
@@ -237,6 +308,22 @@ impl App {
         let min_bytes = min_mb * 1024 * 1024;
         let pinned_projects = nodewipe_core::load_pinned_projects();
 
+        let mut rules_mtimes = HashMap::new();
+        let candidate_rules = [
+            root.join(".nodewipe.toml"),
+            root.join(".nodewipe-rules.toml"),
+            root.join("nodewipe.toml"),
+            dirs::config_dir()
+                .map(|d| d.join("nodewipe").join("rules.toml"))
+                .unwrap_or_default(),
+        ];
+        for path in &candidate_rules {
+            if !path.as_os_str().is_empty() {
+                let mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+                rules_mtimes.insert(path.clone(), mtime);
+            }
+        }
+
         App {
             root,
             stage: Stage::Splash,
@@ -247,6 +334,7 @@ impl App {
             status: String::new(),
             pending_action: None,
             modal_text: None,
+            modal_scroll: 0,
             excluded_kinds,
             filter_cursor: 0,
             ignore_patterns,
@@ -270,6 +358,16 @@ impl App {
             min_bytes,
             sort_key,
             pinned_projects,
+            search_query: String::new(),
+            search_active: false,
+            rules_last_check: Instant::now(),
+            rules_mtimes,
+            view_mode: TuiViewMode::List,
+            treemap_cursor: 0,
+            treemap_zoom_stack: Vec::new(),
+            container_reports: Vec::new(),
+            container_cursor: 0,
+            container_status: String::new(),
         }
     }
 
@@ -281,7 +379,9 @@ impl App {
         self.sort_key = match self.sort_key {
             SortKey::Size => SortKey::Age,
             SortKey::Age => SortKey::Git,
-            SortKey::Git => SortKey::Size,
+            SortKey::Git => SortKey::Ecosystem,
+            SortKey::Ecosystem => SortKey::Path,
+            SortKey::Path => SortKey::Size,
         };
         self.sort_entries();
         self.rebuild_rows();
@@ -289,6 +389,8 @@ impl App {
             SortKey::Size => "size",
             SortKey::Age => "age",
             SortKey::Git => "git branch",
+            SortKey::Ecosystem => "ecosystem",
+            SortKey::Path => "path",
         };
         self.status = format!("Sorted by: {sort_label}");
     }
@@ -368,14 +470,17 @@ impl App {
         self.spinner_tick = self.spinner_tick.wrapping_add(1);
     }
 
-    /// Rebuilds the rows list based on current grouped_view, collapsed_groups, and age_filter state.
+    /// Rebuilds the rows list based on current grouped_view, collapsed_groups, age_filter, and search_query state.
     fn rebuild_rows(&mut self) {
         self.rows.clear();
 
         if !self.grouped_view {
             // Flat view: one row per matching entry.
             for (i, e) in self.entries.iter().enumerate() {
-                if e.size_bytes >= self.min_bytes && self.age_filter.matches(e.last_modified) {
+                if e.size_bytes >= self.min_bytes
+                    && self.age_filter.matches(e.last_modified)
+                    && entry_matches_search(e, &self.search_query)
+                {
                     self.rows.push(ResultRow::Entry { entry_index: i });
                 }
             }
@@ -387,11 +492,15 @@ impl App {
             return;
         }
 
-        // Grouped view: only group entries that match the age filter and min size.
+        // Grouped view: only group entries that match the age filter, min size, and search query.
         let matching_entries: Vec<Entry> = self
             .entries
             .iter()
-            .filter(|e| e.size_bytes >= self.min_bytes && self.age_filter.matches(e.last_modified))
+            .filter(|e| {
+                e.size_bytes >= self.min_bytes
+                    && self.age_filter.matches(e.last_modified)
+                    && entry_matches_search(e, &self.search_query)
+            })
             .cloned()
             .collect();
 
@@ -431,6 +540,49 @@ impl App {
             self.cursor = 0;
         } else if self.cursor >= self.rows.len() {
             self.cursor = self.rows.len() - 1;
+        }
+    }
+
+    /// Checks if project or global custom rules files have changed on disk and hot-reloads them.
+    fn check_rules_hot_reload(&mut self) {
+        if self.rules_last_check.elapsed() < Duration::from_millis(1500) {
+            return;
+        }
+        self.rules_last_check = Instant::now();
+
+        let candidates = [
+            self.root.join(".nodewipe.toml"),
+            self.root.join(".nodewipe-rules.toml"),
+            self.root.join("nodewipe.toml"),
+            dirs::config_dir()
+                .map(|d| d.join("nodewipe").join("rules.toml"))
+                .unwrap_or_default(),
+        ];
+
+        let mut changed = false;
+        for path in &candidates {
+            if path.as_os_str().is_empty() {
+                continue;
+            }
+            let current_mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+            let prev_mtime = self.rules_mtimes.get(path).copied().flatten();
+            if current_mtime != prev_mtime {
+                self.rules_mtimes.insert(path.clone(), current_mtime);
+                changed = true;
+            }
+        }
+
+        if changed {
+            let active_rules = nodewipe_core::custom_rules::load_active_rules(&self.root);
+            for entry in &mut self.entries {
+                if let Some(rule) = active_rules.iter().find(|r| r.matches_path(&entry.path)) {
+                    entry.custom_rule = Some(rule.clone());
+                } else if entry.custom_rule.is_some() {
+                    entry.custom_rule = None;
+                }
+            }
+            self.rebuild_rows();
+            self.status = format!("Custom rules hot-reloaded ({} active)", active_rules.len());
         }
     }
 
@@ -528,6 +680,9 @@ impl App {
     /// Add the current entry's path to ~/.nodewipeignore.
     /// Returns an error message string if it fails.
     fn ignore_current_entry(&mut self) -> Result<()> {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+        }
         let entry_path = match self.rows.get(self.cursor) {
             Some(ResultRow::Entry { entry_index }) => {
                 self.entries.get(*entry_index).map(|e| e.path.clone())
@@ -609,6 +764,62 @@ impl App {
         Ok(())
     }
 
+    fn refresh_container_reports(&mut self) {
+        let opts = nodewipe_core::ContainerScanOptions::default();
+        self.container_reports = nodewipe_core::scan_container_caches(&opts);
+        self.container_cursor = 0;
+        let online = self
+            .container_reports
+            .iter()
+            .filter(|r| r.available)
+            .count();
+        self.container_status = format!(
+            "Found {} socket(s) ({} online)",
+            self.container_reports.len(),
+            online
+        );
+    }
+
+    fn move_container_cursor(&mut self, delta: i32) {
+        if self.container_reports.is_empty() {
+            return;
+        }
+        let len = self.container_reports.len() as i32;
+        self.container_cursor = (self.container_cursor as i32 + delta).clamp(0, len - 1) as usize;
+    }
+
+    fn prune_active_container_provider(&mut self) {
+        let Some(rep) = self.container_reports.get(self.container_cursor).cloned() else {
+            self.container_status = "No container runtime selected".to_string();
+            return;
+        };
+        if !rep.available {
+            self.container_status = format!(
+                "{} is offline: {}",
+                rep.provider.label(),
+                rep.status_message
+            );
+            return;
+        }
+        let opts = nodewipe_core::ContainerScanOptions {
+            custom_sockets: vec![(rep.provider, rep.endpoint.clone())],
+            ..Default::default()
+        };
+        let prune_res = nodewipe_core::prune_container_caches(&opts, self.dry_run);
+        if let Some(p) = prune_res.first() {
+            self.container_status = format!(
+                "{}: {} ({} items, {})",
+                p.provider.label(),
+                p.message,
+                p.pruned_items,
+                p.formatted_reclaimed
+            );
+        }
+        if !self.dry_run {
+            self.container_reports = nodewipe_core::scan_container_caches(&opts);
+        }
+    }
+
     fn move_cursor(&mut self, delta: i32) {
         if self.rows.is_empty() {
             return;
@@ -649,6 +860,37 @@ impl App {
     }
 
     fn toggle_selected(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            if let Some(tile) = self.active_treemap_tile() {
+                if let Some(entry_index) = tile.entry_index {
+                    if let Some(entry) = self.entries.get(entry_index)
+                        && nodewipe_core::is_path_pinned_with_list(
+                            &entry.path,
+                            &self.pinned_projects,
+                        )
+                    {
+                        self.status = format!(
+                            "{} Cannot select pinned path: {} (press 'p' to unpin)",
+                            nodewipe_core::icons::PIN,
+                            entry.path.display()
+                        );
+                        return;
+                    }
+                    if self.selected.contains(&entry_index) {
+                        self.selected.remove(&entry_index);
+                        self.status = format!("Deselected {}", tile.label);
+                    } else {
+                        self.selected.insert(entry_index);
+                        self.status = format!("Selected {}", tile.label);
+                    }
+                } else {
+                    self.status =
+                        "Cannot select aggregated tile (press Enter to drill down)".to_string();
+                }
+            }
+            return;
+        }
+
         // Only toggle if cursor is on an entry row.
         if let Some(ResultRow::Entry { entry_index }) = self.rows.get(self.cursor).cloned() {
             if let Some(entry) = self.entries.get(entry_index)
@@ -671,6 +913,36 @@ impl App {
 
     /// Select all entries or deselect all if everything is already selected.
     fn toggle_select_all(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            let (_, items) = self.current_treemap_items();
+            let all_entry_indices: Vec<usize> = items
+                .iter()
+                .filter_map(|it| it.entry_index)
+                .filter(|&idx| {
+                    if let Some(entry) = self.entries.get(idx) {
+                        !nodewipe_core::is_path_pinned_with_list(&entry.path, &self.pinned_projects)
+                    } else {
+                        false
+                    }
+                })
+                .collect();
+            if all_entry_indices.iter().all(|i| self.selected.contains(i)) {
+                for i in &all_entry_indices {
+                    self.selected.remove(i);
+                }
+                self.status = "Deselected all in treemap view".to_string();
+            } else {
+                for i in &all_entry_indices {
+                    self.selected.insert(*i);
+                }
+                self.status = format!(
+                    "Selected {} entries in treemap view",
+                    all_entry_indices.len()
+                );
+            }
+            return;
+        }
+
         let all_entry_indices: Vec<usize> = self
             .rows
             .iter()
@@ -693,6 +965,163 @@ impl App {
             // Select all visible entries that are not pinned.
             self.selected.extend(all_entry_indices.iter());
             self.status = format!("Selected {} unpinned entries", all_entry_indices.len());
+        }
+    }
+
+    pub fn toggle_view_mode(&mut self) {
+        self.view_mode = match self.view_mode {
+            TuiViewMode::List => {
+                self.sync_treemap_from_cursor();
+                self.status =
+                    "Switched to Visual Treemap Heatmap (m/Tab: list, Enter: zoom, Esc: back)"
+                        .to_string();
+                TuiViewMode::Treemap
+            }
+            TuiViewMode::Treemap => {
+                self.sync_cursor_from_treemap();
+                self.status = "Switched to Tabular List View (m: treemap)".to_string();
+                TuiViewMode::List
+            }
+        };
+    }
+
+    pub fn current_treemap_items(&self) -> (String, Vec<treemap::TreemapItem>) {
+        if let Some(top) = self.treemap_zoom_stack.last() {
+            (format!("Zoom: {}", top.title), top.items.clone())
+        } else {
+            let mut list = Vec::new();
+            for (i, e) in self.entries.iter().enumerate() {
+                if self.age_filter.matches(e.last_modified)
+                    && entry_matches_search(e, &self.search_query)
+                {
+                    if self.min_bytes > 0 && e.size_bytes < self.min_bytes {
+                        continue;
+                    }
+                    let label = if let Some(rule) = &e.custom_rule {
+                        rule.name.clone()
+                    } else {
+                        let parent_name = e
+                            .path
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        if parent_name.is_empty() {
+                            e.kind.label().to_string()
+                        } else {
+                            format!("{}/{}", parent_name, e.kind.label())
+                        }
+                    };
+                    list.push(treemap::TreemapItem::new(
+                        label,
+                        e.size_bytes,
+                        Some(e.kind),
+                        Some(i),
+                        e.path.clone(),
+                    ));
+                }
+            }
+            (self.root.display().to_string(), list)
+        }
+    }
+
+    pub fn active_treemap_tile(&self) -> Option<treemap::TreemapTile> {
+        let (_, items) = self.current_treemap_items();
+        let dummy = treemap::TreemapRect::new(0, 0, 100, 40);
+        let tiles = treemap::TreemapEngine::layout(dummy, &items);
+        tiles.get(self.treemap_cursor).cloned()
+    }
+
+    pub fn sync_treemap_from_cursor(&mut self) {
+        if let Some(ResultRow::Entry { entry_index }) = self.rows.get(self.cursor) {
+            let (_, items) = self.current_treemap_items();
+            let dummy = treemap::TreemapRect::new(0, 0, 100, 40);
+            let tiles = treemap::TreemapEngine::layout(dummy, &items);
+            if let Some(pos) = tiles
+                .iter()
+                .position(|t| t.entry_index == Some(*entry_index))
+            {
+                self.treemap_cursor = pos;
+            }
+        }
+    }
+
+    pub fn sync_cursor_from_treemap(&mut self) {
+        if let Some(tile) = self.active_treemap_tile()
+            && let Some(entry_idx) = tile.entry_index
+            && let Some(row_idx) = self.rows.iter().position(|r| match r {
+                ResultRow::Entry { entry_index } => *entry_index == entry_idx,
+                _ => false,
+            })
+        {
+            self.cursor = row_idx;
+        }
+    }
+
+    pub fn treemap_navigate(&mut self, dir: treemap::Direction2D) {
+        let (_, items) = self.current_treemap_items();
+        if items.is_empty() {
+            return;
+        }
+        let dummy = treemap::TreemapRect::new(0, 0, 100, 40);
+        let tiles = treemap::TreemapEngine::layout(dummy, &items);
+        if tiles.is_empty() {
+            return;
+        }
+        self.treemap_cursor = treemap::TreemapEngine::navigate(self.treemap_cursor, &tiles, dir);
+        self.sync_cursor_from_treemap();
+    }
+
+    pub fn treemap_zoom_in(&mut self) {
+        let (_, items) = self.current_treemap_items();
+        let dummy = treemap::TreemapRect::new(0, 0, 100, 40);
+        let tiles = treemap::TreemapEngine::layout(dummy, &items);
+        if let Some(tile) = tiles.get(self.treemap_cursor).cloned() {
+            if tile.is_aggregated {
+                let tail_items: Vec<treemap::TreemapItem> = items.into_iter().skip(40).collect();
+                if !tail_items.is_empty() {
+                    self.treemap_zoom_stack.push(treemap::TreemapZoomState {
+                        title: tile.label.clone(),
+                        path: tile.path.clone(),
+                        parent_entry_index: tile.entry_index,
+                        items: tail_items,
+                        cursor: self.treemap_cursor,
+                    });
+                    self.treemap_cursor = 0;
+                    self.status = format!("Zoomed into {}", tile.label);
+                }
+            } else if tile.path.is_dir() {
+                let children = treemap::inspect_dir_for_treemap(&tile.path);
+                if !children.is_empty() {
+                    self.treemap_zoom_stack.push(treemap::TreemapZoomState {
+                        title: tile.label.clone(),
+                        path: tile.path.clone(),
+                        parent_entry_index: tile.entry_index,
+                        items: children,
+                        cursor: self.treemap_cursor,
+                    });
+                    self.treemap_cursor = 0;
+                    self.status = format!("Zoomed into child hierarchy of {}", tile.label);
+                } else {
+                    self.status = format!("{} contains no further subdirectories", tile.label);
+                }
+            } else {
+                self.status = format!("{} is a file, cannot drill down", tile.label);
+            }
+        }
+    }
+
+    pub fn treemap_zoom_out(&mut self) {
+        if let Some(prev) = self.treemap_zoom_stack.pop() {
+            self.treemap_cursor = prev.cursor;
+            self.status = if self.treemap_zoom_stack.is_empty() {
+                "Zoomed out to workspace root".to_string()
+            } else {
+                format!("Zoomed out to {}", prev.title)
+            };
+            self.sync_cursor_from_treemap();
+        } else {
+            self.toggle_view_mode();
         }
     }
 
@@ -729,6 +1158,12 @@ impl App {
 
     fn selected_indices(&self) -> Vec<usize> {
         if self.selected.is_empty() {
+            if self.view_mode == TuiViewMode::Treemap
+                && let Some(tile) = self.active_treemap_tile()
+                && let Some(entry_idx) = tile.entry_index
+            {
+                return vec![entry_idx];
+            }
             // Fall back to cursor entry if cursor is on an Entry row.
             if let Some(ResultRow::Entry { entry_index }) = self.rows.get(self.cursor) {
                 return vec![*entry_index];
@@ -754,6 +1189,7 @@ impl App {
     }
 
     fn request_delete(&mut self, indices: Vec<usize>, mode: DeleteMode) {
+        self.modal_scroll = 0;
         if indices.is_empty() {
             self.status = "Nothing selected".to_string();
             return;
@@ -777,7 +1213,7 @@ impl App {
 
         self.pending_action = Some((indices.clone(), mode));
 
-        let (title, body_lines, is_warning) = if has_warnings {
+        let (title, mut body_lines, is_warning) = if has_warnings {
             let mut lines = Vec::new();
             for w in &warnings {
                 for part in w.split(": ").skip(1) {
@@ -836,6 +1272,18 @@ impl App {
             )
         };
 
+        for index in &indices {
+            if let Some(entry) = self.entries.get(*index) {
+                match nodewipe_core::explain::cleanup_guidance(&entry.path, mode) {
+                    Ok(lines) => body_lines.extend(lines),
+                    Err(error) => {
+                        self.pending_action = None;
+                        self.status = format!("Cannot delete {}: {error}", entry.path.display());
+                        return;
+                    }
+                }
+            }
+        }
         self.modal_text = Some((title, body_lines, is_warning));
         self.status = "Confirm in popup (y/n)".to_string();
     }
@@ -987,6 +1435,21 @@ impl App {
 
     /// Copy current entry path to clipboard. Returns error string on failure.
     fn copy_path_to_clipboard(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+            if let Some(tile) = self.active_treemap_tile() {
+                match cli_clipboard::set_contents(tile.path.to_string_lossy().to_string()) {
+                    Ok(()) => {
+                        self.status = format!("✓ Copied to clipboard: {}", tile.path.display());
+                    }
+                    Err(e) => {
+                        self.status = format!("Clipboard error: {e}");
+                    }
+                }
+                return;
+            }
+        }
+
         let path_str = match self.rows.get(self.cursor) {
             Some(ResultRow::Entry { entry_index }) => self
                 .entries
@@ -1013,6 +1476,23 @@ impl App {
 
     /// Open current entry's parent directory in the system file manager.
     fn open_in_file_manager(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+            if let Some(tile) = self.active_treemap_tile() {
+                let dir = if tile.is_dir {
+                    tile.path
+                } else {
+                    tile.path
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or(tile.path)
+                };
+                open_path(&dir);
+                self.status = format!("Opened: {}", dir.display());
+                return;
+            }
+        }
+
         let dir = match self.rows.get(self.cursor) {
             Some(ResultRow::Entry { entry_index }) => self
                 .entries
@@ -1032,6 +1512,9 @@ impl App {
 
     /// Inspect and explain the currently highlighted artifact or group with recovery recipes and staleness.
     fn explain_current_entry(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+        }
         let explanation = match self.rows.get(self.cursor) {
             Some(ResultRow::Entry { entry_index }) => self
                 .entries
@@ -1131,11 +1614,15 @@ impl App {
         lines.push("Press any key to dismiss".to_string());
 
         let is_warning = exp.risk_level == nodewipe_core::RiskLevel::Caution;
+        self.modal_scroll = 0;
         self.modal_text = Some((title, lines, is_warning));
     }
 
     /// Drill down and show top subdirectories and sizes of current entry in a modal.
     fn tree_current_entry(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+        }
         let path = match self.rows.get(self.cursor) {
             Some(ResultRow::Entry { entry_index }) => {
                 self.entries.get(*entry_index).map(|e| e.path.clone())
@@ -1165,11 +1652,15 @@ impl App {
         }
         lines.push(String::new());
         lines.push("Press any key to dismiss".to_string());
+        self.modal_scroll = 0;
         self.modal_text = Some((title, lines, false));
     }
 
     /// Toggle pin status of the selected project or directory.
     fn toggle_pin_current_entry(&mut self) {
+        if self.view_mode == TuiViewMode::Treemap {
+            self.sync_cursor_from_treemap();
+        }
         let target = match self.rows.get(self.cursor) {
             Some(ResultRow::Group { root, .. }) => Some(root.clone()),
             Some(ResultRow::Entry { entry_index }) => self.entries.get(*entry_index).map(|e| {
@@ -1297,6 +1788,8 @@ fn event_loop(
             continue;
         }
 
+        app.check_rules_hot_reload();
+
         terminal.draw(|f| {
             page_size = (f.area().height as usize).saturating_sub(6).max(1);
             draw(f, app);
@@ -1348,10 +1841,21 @@ fn event_loop(
                         app.stage = Stage::Ignored;
                         continue;
                     }
+                    if key.code == KeyCode::Char('C') && app.pending_action.is_none() {
+                        app.refresh_container_reports();
+                        app.stage = Stage::Containers;
+                        continue;
+                    }
 
                     // ── Handle pending confirmation modal ──────────────────────────
                     if let Some((pending, mode)) = app.pending_action.clone() {
                         match key.code {
+                            KeyCode::Down | KeyCode::PageDown => {
+                                app.modal_scroll = app.modal_scroll.saturating_add(1);
+                            }
+                            KeyCode::Up | KeyCode::PageUp => {
+                                app.modal_scroll = app.modal_scroll.saturating_sub(1);
+                            }
                             KeyCode::Char('y') | KeyCode::Char('Y') => {
                                 app.delete_indices(&pending, mode);
                                 app.pending_action = None;
@@ -1372,9 +1876,157 @@ fn event_loop(
                         continue;
                     }
 
-                    // ── Main key dispatch ──────────────────────────────────────────
+                    // ── Active inline search mode dispatch ─────────────────────────
+                    if app.search_active {
+                        match key.code {
+                            KeyCode::Esc => {
+                                if app.search_query.is_empty() {
+                                    app.search_active = false;
+                                } else {
+                                    app.search_query.clear();
+                                    app.rebuild_rows();
+                                    app.status = "Filter cleared".into();
+                                }
+                            }
+                            KeyCode::Enter => {
+                                app.search_active = false;
+                                app.status = if app.search_query.is_empty() {
+                                    "Search closed".into()
+                                } else {
+                                    format!(
+                                        "Filter locked: \"{}\" (press / to edit, Esc to clear)",
+                                        app.search_query
+                                    )
+                                };
+                            }
+                            KeyCode::Backspace => {
+                                app.search_query.pop();
+                                app.rebuild_rows();
+                            }
+                            KeyCode::Char(c) => {
+                                app.search_query.push(c);
+                                app.rebuild_rows();
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+
+                    // ── Treemap view mode key dispatch ────────────────────────────
+                    if app.view_mode == TuiViewMode::Treemap {
+                        match key.code {
+                            KeyCode::Char('q') => break,
+                            KeyCode::Esc | KeyCode::Backspace => {
+                                if !app.search_query.is_empty() {
+                                    app.search_query.clear();
+                                    app.status = "Filter cleared".into();
+                                } else if !app.treemap_zoom_stack.is_empty() {
+                                    app.treemap_zoom_out();
+                                } else {
+                                    app.toggle_view_mode();
+                                }
+                            }
+                            KeyCode::Enter => {
+                                app.treemap_zoom_in();
+                            }
+                            KeyCode::Char('m') | KeyCode::Tab => {
+                                app.toggle_view_mode();
+                            }
+                            KeyCode::Up | KeyCode::Char('k') => {
+                                app.treemap_navigate(treemap::Direction2D::Up);
+                            }
+                            KeyCode::Down | KeyCode::Char('j') => {
+                                app.treemap_navigate(treemap::Direction2D::Down);
+                            }
+                            KeyCode::Left | KeyCode::Char('h') => {
+                                app.treemap_navigate(treemap::Direction2D::Left);
+                            }
+                            KeyCode::Right | KeyCode::Char('l') => {
+                                app.treemap_navigate(treemap::Direction2D::Right);
+                            }
+                            KeyCode::Char(' ') => {
+                                app.toggle_selected();
+                            }
+                            KeyCode::Char('A') => {
+                                app.toggle_select_all();
+                            }
+                            KeyCode::Char('/') => {
+                                app.search_active = true;
+                                app.status =
+                                    "Search mode: type to filter, Enter to lock, Esc to clear/exit"
+                                        .into();
+                            }
+                            KeyCode::Char('d') => {
+                                let idx = app.selected_indices();
+                                app.request_delete(idx, DeleteMode::Trash);
+                            }
+                            KeyCode::Char('a') => {
+                                let idx = app.selected_indices();
+                                app.request_delete(idx, DeleteMode::Archive);
+                            }
+                            KeyCode::Char('x') => {
+                                let idx = app.selected_indices();
+                                app.request_delete(idx, DeleteMode::Permanent);
+                            }
+                            KeyCode::Char('p') => {
+                                app.toggle_pin_current_entry();
+                            }
+                            KeyCode::Char('e') => {
+                                app.explain_current_entry();
+                            }
+                            KeyCode::Char('v') => {
+                                app.tree_current_entry();
+                            }
+                            KeyCode::Char('i') => {
+                                if let Err(e) = app.ignore_current_entry() {
+                                    app.status = format!("Ignore failed: {e}");
+                                }
+                            }
+                            KeyCode::Char('y') => {
+                                app.copy_path_to_clipboard();
+                            }
+                            KeyCode::Char('o') => {
+                                app.open_in_file_manager();
+                            }
+                            KeyCode::Char('f') => {
+                                app.cycle_age_filter();
+                            }
+                            KeyCode::Char('P') => {
+                                app.dry_run = !app.dry_run;
+                                app.status = if app.dry_run {
+                                    "Dry-run preview mode ENABLED (no files will be deleted)"
+                                        .to_string()
+                                } else {
+                                    "Dry-run preview mode DISABLED".to_string()
+                                };
+                            }
+                            KeyCode::Char('r') => {
+                                app.start_scan();
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+
+                    // ── Main key dispatch (List Mode) ──────────────────────────────
                     match key.code {
-                        KeyCode::Char('q') | KeyCode::Esc => break,
+                        KeyCode::Char('q') => break,
+                        KeyCode::Esc => {
+                            if !app.search_query.is_empty() {
+                                app.search_query.clear();
+                                app.rebuild_rows();
+                                app.status = "Filter cleared".into();
+                            } else {
+                                break;
+                            }
+                        }
+                        KeyCode::Char('m') => app.toggle_view_mode(),
+                        KeyCode::Char('/') => {
+                            app.search_active = true;
+                            app.status =
+                                "Search mode: type to filter, Enter to lock, Esc to clear/exit"
+                                    .into();
+                        }
 
                         // ── Cursor movement ────────────────────────────────────────
                         KeyCode::Down | KeyCode::Char('j') => app.move_cursor(1),
@@ -1391,7 +2043,13 @@ fn event_loop(
 
                         // ── Grouped view ──────────────────────────────────────────
                         KeyCode::Char('g') => app.toggle_grouped_view(),
-                        KeyCode::Tab => app.toggle_group_collapse(),
+                        KeyCode::Tab => {
+                            if app.grouped_view {
+                                app.toggle_group_collapse();
+                            } else {
+                                app.toggle_view_mode();
+                            }
+                        }
 
                         // ── Delete operations ──────────────────────────────────────
                         KeyCode::Char('d') => {
@@ -1449,8 +2107,9 @@ fn event_loop(
                                         "└──────────────────────────────────────────────────────────────────┘\n"
                                     );
                                     print!(
-                                        "Execute '{}' in '{}'? [y/N]: ",
-                                        plan.description,
+                                        "Execute {:?} with arguments {:?} in '{}'? [y/N]: ",
+                                        plan.program,
+                                        plan.args,
                                         plan.work_dir.display()
                                     );
                                     let _ = std::io::stdout().flush();
@@ -1571,6 +2230,24 @@ fn event_loop(
                     }
                     _ => {}
                 },
+                Stage::Containers => match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => {
+                        app.stage = Stage::Results;
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => app.move_container_cursor(1),
+                    KeyCode::Up | KeyCode::Char('k') => app.move_container_cursor(-1),
+                    KeyCode::Char('r') => app.refresh_container_reports(),
+                    KeyCode::Char('d') => app.prune_active_container_provider(),
+                    KeyCode::Char('P') => {
+                        app.dry_run = !app.dry_run;
+                        app.container_status = if app.dry_run {
+                            "Dry-run preview mode ENABLED".to_string()
+                        } else {
+                            "Dry-run preview mode DISABLED".to_string()
+                        };
+                    }
+                    _ => {}
+                },
             }
         }
     }
@@ -1641,6 +2318,7 @@ fn draw(f: &mut ratatui::Frame, app: &App) {
         Stage::Results => draw_results(f, app),
         Stage::Restore => draw_restore(f, app),
         Stage::Ignored => draw_ignored(f, app),
+        Stage::Containers => draw_containers(f, app),
         Stage::Deleting => draw_deleting(f, app),
     }
 }
@@ -1862,15 +2540,233 @@ pub fn pad_to_width(s: &str, target_width: usize, left_align: bool) -> String {
     }
 }
 
+/// Truncate a string to an exact terminal visual width without breaking graphemes.
+pub fn truncate_str(s: &str, max_width: usize) -> String {
+    if s.width() <= max_width {
+        return s.to_string();
+    }
+    let mut acc = String::new();
+    let mut w = 0;
+    for ch in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w + cw > max_width {
+            break;
+        }
+        acc.push(ch);
+        w += cw;
+    }
+    acc
+}
+
+fn draw_treemap(f: &mut ratatui::Frame, app: &App, area: Rect) {
+    let (title_path, items) = app.current_treemap_items();
+    let total_size: u64 = items.iter().map(|it| it.size_bytes).sum();
+    let zoom_indicator = if !app.treemap_zoom_stack.is_empty() {
+        format!(" [zoom lvl {}]", app.treemap_zoom_stack.len())
+    } else {
+        String::new()
+    };
+
+    let title = format!(
+        " nodewipe — Treemap Heatmap: {}{zoom_indicator} [{count} items · {size}] ",
+        title_path,
+        count = items.len(),
+        size = human_size(total_size)
+    );
+
+    let main_block = Block::default()
+        .borders(Borders::ALL)
+        .title(title)
+        .border_style(Style::default().fg(Color::Cyan));
+    let inner_area = main_block.inner(area);
+    f.render_widget(main_block, area);
+
+    if items.is_empty() || inner_area.width < 4 || inner_area.height < 2 {
+        let empty_msg = Paragraph::new("No artifacts found to display in treemap")
+            .style(Style::default().fg(Color::DarkGray))
+            .alignment(Alignment::Center);
+        f.render_widget(empty_msg, inner_area);
+        return;
+    }
+
+    let tiles =
+        treemap::TreemapEngine::layout(treemap::TreemapRect::from_ratatui(inner_area), &items);
+    if tiles.is_empty() {
+        return;
+    }
+
+    let cursor = app.treemap_cursor.min(tiles.len().saturating_sub(1));
+
+    for (i, tile) in tiles.iter().enumerate() {
+        let is_focused = i == cursor;
+        let is_selected = tile
+            .entry_index
+            .map(|idx| app.selected.contains(&idx))
+            .unwrap_or(false);
+
+        let base_color = match tile.kind {
+            Some(ArtifactKind::NodeModules)
+            | Some(ArtifactKind::NextCache)
+            | Some(ArtifactKind::TurboCache)
+            | Some(ArtifactKind::NxCache)
+            | Some(ArtifactKind::GenericDist)
+            | Some(ArtifactKind::AstroCache)
+            | Some(ArtifactKind::SvelteKitCache)
+            | Some(ArtifactKind::NuxtCache)
+            | Some(ArtifactKind::DocusaurusCache)
+            | Some(ArtifactKind::ViteCache)
+            | Some(ArtifactKind::PnpmIgnored)
+            | Some(ArtifactKind::YarnCache) => Color::Green,
+            Some(ArtifactKind::RustTarget) => Color::LightRed,
+            Some(ArtifactKind::PythonVenv)
+            | Some(ArtifactKind::PythonPycache)
+            | Some(ArtifactKind::PythonPytestCache)
+            | Some(ArtifactKind::PythonMypyCache)
+            | Some(ArtifactKind::PythonRuffCache) => Color::Yellow,
+            Some(ArtifactKind::JavaMavenTarget)
+            | Some(ArtifactKind::JavaGradleBuild)
+            | Some(ArtifactKind::GradleCache)
+            | Some(ArtifactKind::AndroidBuildCache) => Color::Magenta,
+            Some(ArtifactKind::GoModCache) | Some(ArtifactKind::GoBuildCache) => Color::Cyan,
+            Some(ArtifactKind::DotnetBin) | Some(ArtifactKind::DotnetObj) => Color::LightMagenta,
+            Some(ArtifactKind::PhpVendor) => Color::Rgb(136, 146, 191),
+            Some(ArtifactKind::HuggingFaceCache)
+            | Some(ArtifactKind::OllamaModels)
+            | Some(ArtifactKind::TorchCache)
+            | Some(ArtifactKind::TritonCache) => Color::LightYellow,
+            Some(ArtifactKind::XcodeDerivedData)
+            | Some(ArtifactKind::SwiftPmBuild)
+            | Some(ArtifactKind::CocoaPods) => Color::LightBlue,
+            Some(ArtifactKind::CmakeBuild)
+            | Some(ArtifactKind::ZigCache)
+            | Some(ArtifactKind::MesonBuild)
+            | Some(ArtifactKind::BazelCache) => Color::LightCyan,
+            _ => Color::White,
+        };
+
+        let tile_rect = tile.rect.to_ratatui();
+        if tile_rect.width == 0 || tile_rect.height == 0 {
+            continue;
+        }
+
+        let border_color = if is_focused {
+            Color::Yellow
+        } else if is_selected {
+            Color::Green
+        } else {
+            base_color
+        };
+
+        let bg_color = if is_focused {
+            Color::Rgb(40, 42, 54)
+        } else {
+            Color::Reset
+        };
+
+        let style = if is_focused {
+            Style::default()
+                .fg(Color::White)
+                .bg(bg_color)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White).bg(bg_color)
+        };
+
+        if tile_rect.width >= 4 && tile_rect.height >= 2 {
+            let select_marker = if is_selected { "[✓] " } else { "" };
+            let focus_marker = if is_focused { "▶ " } else { "" };
+            let title_text = format!("{}{}{}", focus_marker, select_marker, tile.label);
+
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .title(Span::styled(
+                    truncate_str(&title_text, tile_rect.width.saturating_sub(2) as usize),
+                    Style::default()
+                        .fg(border_color)
+                        .add_modifier(if is_focused {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        }),
+                ))
+                .border_style(Style::default().fg(border_color))
+                .style(Style::default().bg(bg_color));
+
+            let inner = block.inner(tile_rect);
+            f.render_widget(block, tile_rect);
+
+            if inner.height >= 1 && inner.width >= 2 {
+                let mut lines = Vec::new();
+                let size_text =
+                    format!("{} ({:.1}%)", human_size(tile.size_bytes), tile.percentage);
+                lines.push(Line::from(Span::styled(
+                    truncate_str(&size_text, inner.width as usize),
+                    Style::default().fg(if is_focused {
+                        Color::Yellow
+                    } else {
+                        Color::Gray
+                    }),
+                )));
+
+                if inner.height >= 2 && inner.width >= 8 {
+                    let bar_w = (inner.width as usize).saturating_sub(2).min(10);
+                    let filled = ((tile.percentage / 100.0) * (bar_w as f64)).round() as usize;
+                    let filled = filled.min(bar_w);
+                    let empty = bar_w.saturating_sub(filled);
+                    let bar = format!("[{}{}]", "█".repeat(filled), "░".repeat(empty));
+                    lines.push(Line::from(Span::styled(
+                        bar,
+                        Style::default().fg(base_color),
+                    )));
+                }
+
+                if inner.height >= 3 && inner.width >= 12 {
+                    let sec = truncate_str(&tile.secondary_label, inner.width as usize);
+                    lines.push(Line::from(Span::styled(
+                        sec,
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                }
+
+                f.render_widget(Paragraph::new(lines).style(style), inner);
+            }
+        } else {
+            let text = if is_focused {
+                format!("▶{}", tile.label)
+            } else {
+                tile.label.clone()
+            };
+            let p = Paragraph::new(Span::styled(
+                truncate_str(&text, tile_rect.width as usize),
+                Style::default().fg(border_color).bg(bg_color),
+            ));
+            f.render_widget(p, tile_rect);
+        }
+    }
+}
+
 fn draw_results(f: &mut ratatui::Frame, app: &App) {
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Min(3),
-            Constraint::Length(3),
-            Constraint::Length(2),
-        ])
-        .split(f.area());
+    let show_search = app.search_active || !app.search_query.is_empty();
+    let chunks = if show_search {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(3),
+                Constraint::Length(3),
+                Constraint::Length(3),
+                Constraint::Length(2),
+            ])
+            .split(f.area())
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Min(3),
+                Constraint::Length(3),
+                Constraint::Length(2),
+            ])
+            .split(f.area())
+    };
 
     let items: Vec<ListItem> = app
         .rows
@@ -1984,16 +2880,52 @@ fn draw_results(f: &mut ratatui::Frame, app: &App) {
         })
         .collect();
 
-    let group_indicator = if app.grouped_view { " [grouped]" } else { "" };
-    let list = List::new(items).block(Block::default().borders(Borders::ALL).title(format!(
-        " nodewipe — {}{group_indicator} ",
-        app.root.display()
-    )));
-    let mut list_state = ListState::default();
-    if !app.rows.is_empty() {
-        list_state.select(Some(app.cursor));
+    if app.view_mode == TuiViewMode::Treemap {
+        draw_treemap(f, app, chunks[0]);
+    } else {
+        let group_indicator = if app.grouped_view { " [grouped]" } else { "" };
+        let list = List::new(items).block(Block::default().borders(Borders::ALL).title(format!(
+            " nodewipe — {}{group_indicator} ",
+            app.root.display()
+        )));
+        let mut list_state = ListState::default();
+        if !app.rows.is_empty() {
+            list_state.select(Some(app.cursor));
+        }
+        f.render_stateful_widget(list, chunks[0], &mut list_state);
     }
-    f.render_stateful_widget(list, chunks[0], &mut list_state);
+
+    if show_search {
+        let (title, border_color) = if app.search_active {
+            (
+                " Search (Type to filter, Enter: lock, Esc: clear/exit) ",
+                Color::Yellow,
+            )
+        } else {
+            (
+                " Active Search Filter (Press / to edit, Esc to clear) ",
+                Color::Cyan,
+            )
+        };
+        let cursor_char = if app.search_active { "_" } else { "" };
+        let search_text = format!("> {}{}", app.search_query, cursor_char);
+        let search_bar = Paragraph::new(Line::from(Span::styled(
+            search_text,
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        )))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(title)
+                .border_style(Style::default().fg(border_color)),
+        );
+        f.render_widget(search_bar, chunks[1]);
+    }
+
+    let summary_chunk = if show_search { chunks[2] } else { chunks[1] };
+    let help_chunk = if show_search { chunks[3] } else { chunks[2] };
 
     let total: u64 = app.entries.iter().map(|e| e.size_bytes).sum();
     let sel_count = app.selected.len();
@@ -2004,39 +2936,68 @@ fn draw_results(f: &mut ratatui::Frame, app: &App) {
     } else {
         String::new()
     };
+    let search_indicator = if !app.search_query.is_empty() {
+        format!(" · search: \"{}\"", app.search_query)
+    } else {
+        String::new()
+    };
     let sort_label = match app.sort_key {
         SortKey::Size => "size",
         SortKey::Age => "age",
         SortKey::Git => "git branch",
+        SortKey::Ecosystem => "ecosystem",
+        SortKey::Path => "path",
     };
     let min_indicator = if app.min_bytes > 0 {
         format!(" · min: {}", human_size(app.min_bytes))
     } else {
         String::new()
     };
+    let view_indicator = match app.view_mode {
+        TuiViewMode::List => {
+            if app.grouped_view {
+                " · view: list [grouped]"
+            } else {
+                " · view: list"
+            }
+        }
+        TuiViewMode::Treemap => " · view: treemap heatmap",
+    };
     let info = Paragraph::new(vec![Line::from(format!(
-        "{} found ({} visible) · {} total · {} selected ({} items){} · sort: {}{}",
+        "{} found ({} visible) · {} total · {} selected ({} items){}{}{}{} · sort: {}{}",
         app.entries.len(),
         visible_count,
         human_size(total),
         human_size(sel_size),
         sel_count,
+        search_indicator,
         filter_indicator,
-        sort_label,
+        view_indicator,
         min_indicator,
+        sort_label,
+        "",
     ))])
     .block(Block::default().borders(Borders::ALL).title(" Summary "));
-    f.render_widget(info, chunks[1]);
+    f.render_widget(info, summary_chunk);
 
     let dry_run_indicator = if app.dry_run { " [DRY-RUN ON]" } else { "" };
-    let help1 = "↑/↓/PgUp/PgDn/Home/End move · space select · A select-all · Enter group-select";
-    let help2 = "d trash · a archive · x permanent · p pin/unpin · e explain · v tree · i ignore · y copy · o open";
-    let help3 =
-        "b rebuild · g group · Tab collapse · f age · S sort · P dry-run · R restore · q quit";
+    let (help1, help2, help3) = if app.view_mode == TuiViewMode::Treemap {
+        (
+            "↑/↓/←/→ (hjkl) move tiles · space select · A select-all · Enter zoom in · Esc zoom out",
+            "d trash · a archive · x permanent · p pin/unpin · e explain · v tree · i ignore · y copy",
+            "m/Tab view mode · / search · C containers · P dry-run · R restore · q quit",
+        )
+    } else {
+        (
+            "↑/↓/PgUp/PgDn/Home/End move · space select · A select-all · Enter group-select",
+            "d trash · a archive · x permanent · p pin/unpin · e explain · v tree · i ignore · y copy · o open",
+            "m treemap · b rebuild · g group · Tab collapse · f age · S sort · / search · C containers · P dry-run · R restore · q quit",
+        )
+    };
 
     let help = if app.pending_action.is_some() {
         format!(
-            "{}{}  (y = confirm, any other key = cancel)",
+            "{}{}  (↑/↓ scroll · y confirm · Esc cancel)",
             app.status, dry_run_indicator
         )
     } else {
@@ -2045,10 +3006,10 @@ fn draw_results(f: &mut ratatui::Frame, app: &App) {
             app.status, dry_run_indicator
         )
     };
-    f.render_widget(Paragraph::new(help), chunks[2]);
+    f.render_widget(Paragraph::new(help), help_chunk);
 
     if let Some((title, body_lines, is_warning)) = &app.modal_text {
-        draw_modal(f, title, body_lines, *is_warning);
+        draw_modal(f, title, body_lines, *is_warning, app.modal_scroll);
     }
 }
 
@@ -2150,10 +3111,90 @@ fn draw_ignored(f: &mut ratatui::Frame, app: &App) {
     );
 }
 
-fn draw_modal(f: &mut ratatui::Frame, title: &str, body_lines: &[String], is_warning: bool) {
+fn draw_containers(f: &mut ratatui::Frame, app: &App) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(3), Constraint::Length(2)])
+        .split(f.area());
+
+    let items: Vec<ListItem> = if app.container_reports.is_empty() {
+        vec![ListItem::new(Line::from(Span::styled(
+            "  No container daemon sockets discovered (Docker, Podman, Colima).",
+            Style::default().fg(Color::DarkGray),
+        )))]
+    } else {
+        app.container_reports
+            .iter()
+            .enumerate()
+            .map(|(i, rep)| {
+                let cursor_marker = if i == app.container_cursor {
+                    "> "
+                } else {
+                    "  "
+                };
+                let state = if rep.available {
+                    format!(
+                        "ONLINE · {} running · {} reclaimable ({} items)",
+                        rep.running_containers_count,
+                        rep.formatted_reclaimable,
+                        rep.artifacts.iter().filter(|a| a.reclaimable).count()
+                    )
+                } else {
+                    format!("OFFLINE ({})", rep.status_message)
+                };
+                let style = if i == app.container_cursor {
+                    Style::default().fg(Color::Black).bg(Color::Cyan)
+                } else if rep.available {
+                    Style::default().fg(Color::Green)
+                } else {
+                    Style::default().fg(Color::DarkGray)
+                };
+                ListItem::new(Line::from(Span::styled(
+                    format!(
+                        "{cursor_marker}[{}] {} — {}",
+                        rep.provider.label(),
+                        rep.endpoint,
+                        state
+                    ),
+                    style,
+                )))
+            })
+            .collect()
+    };
+
+    let list = List::new(items).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" Containers — Docker / Podman / Colima Caches "),
+    );
+    let mut list_state = ListState::default();
+    if !app.container_reports.is_empty() {
+        list_state.select(Some(app.container_cursor));
+    }
+    f.render_stateful_widget(list, chunks[0], &mut list_state);
+    let dry_tag = if app.dry_run { " [DRY-RUN ON]" } else { "" };
+    f.render_widget(
+        Paragraph::new(format!(
+            "{}{}  |  ↑/↓ move · d prune dangling caches · r rescan · P dry-run · Esc/q back",
+            app.container_status, dry_tag
+        )),
+        chunks[1],
+    );
+}
+
+fn draw_modal(
+    f: &mut ratatui::Frame,
+    title: &str,
+    body_lines: &[String],
+    is_warning: bool,
+    scroll: u16,
+) {
     let area = f.area();
     let width = (area.width as f32 * 0.75).min(90.0) as u16;
-    let height = (body_lines.len() as u16 + 4).min(area.height.saturating_sub(2));
+    let height = body_lines
+        .len()
+        .saturating_add(4)
+        .min(usize::from(area.height.saturating_sub(2))) as u16;
     let x = (area.width.saturating_sub(width)) / 2;
     let y = (area.height.saturating_sub(height)) / 2;
     let modal_area = Rect {
@@ -2217,6 +3258,7 @@ fn draw_modal(f: &mut ratatui::Frame, title: &str, body_lines: &[String], is_war
 
     f.render_widget(
         Paragraph::new(lines)
+            .scroll((scroll, 0))
             .block(
                 Block::default()
                     .borders(Borders::ALL)
@@ -2245,7 +3287,25 @@ fn human_size(bytes: u64) -> String {
     format!("{size:.2} {}", UNITS[unit])
 }
 
-fn open_browser(url: &str) {
+/// Validate that a browser URL uses http/https and contains no shell metacharacters.
+pub fn is_safe_browser_url(url: &str) -> bool {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return false;
+    }
+    !url.chars().any(|c| {
+        c.is_control()
+            || c.is_whitespace()
+            || matches!(
+                c,
+                '&' | '|' | '^' | '%' | '<' | '>' | '"' | '\'' | '`' | ';' | '$'
+            )
+    })
+}
+
+pub fn open_browser(url: &str) {
+    if !is_safe_browser_url(url) {
+        return;
+    }
     #[cfg(target_os = "windows")]
     {
         let _ = std::process::Command::new("cmd")
@@ -2275,5 +3335,415 @@ fn open_path(path: &std::path::Path) {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nodewipe_core::{ArtifactKind, Entry};
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    #[test]
+    fn test_fuzzy_match_exact_and_subsequence() {
+        assert!(fuzzy_match("", "any_string"));
+        assert!(fuzzy_match("   ", "any_string"));
+        assert!(fuzzy_match("node", "/home/user/project/node_modules"));
+        assert!(fuzzy_match("NODE", "/home/user/project/node_modules"));
+        assert!(fuzzy_match("nm", "node_modules"));
+        assert!(fuzzy_match("tgt", "/app/target/debug"));
+        assert!(fuzzy_match("pyc", "__pycache__"));
+        assert!(!fuzzy_match("xyz123", "node_modules"));
+        assert!(!fuzzy_match("tarx", "target"));
+    }
+
+    #[test]
+    fn test_is_safe_browser_url_blocks_shell_injection_and_bad_schemes() {
+        assert!(is_safe_browser_url(
+            "https://github.com/KADHIRAVANEG/nodewipe"
+        ));
+        assert!(is_safe_browser_url("http://localhost:8080/report"));
+        assert!(!is_safe_browser_url("javascript:alert(1)"));
+        assert!(!is_safe_browser_url("file:///etc/passwd"));
+        assert!(!is_safe_browser_url("https://example.com & calc.exe"));
+        assert!(!is_safe_browser_url("https://example.com|whoami"));
+        assert!(!is_safe_browser_url("https://example.com/%COMSPEC%"));
+        assert!(!is_safe_browser_url("https://example.com\ncalc"));
+    }
+
+    #[test]
+    fn test_entry_matches_search_all_fields() {
+        let mut e = Entry {
+            path: PathBuf::from("/home/user/workspace/web-app/node_modules"),
+            kind: ArtifactKind::NodeModules,
+            size_bytes: 500_000_000,
+            last_modified: Some(SystemTime::now()),
+            package_manager: None,
+            workspace_root: None,
+            git_status: Some(nodewipe_core::GitStatus {
+                branch: Some("feature-billing".into()),
+                is_dirty: false,
+                is_merged: true,
+                last_commit_time: None,
+            }),
+            custom_rule: None,
+        };
+
+        // Match by path
+        assert!(entry_matches_search(&e, "web-app"));
+        // Match by kind
+        assert!(entry_matches_search(&e, "node"));
+        // Match by git branch
+        assert!(entry_matches_search(&e, "billing"));
+        // Mismatch
+        assert!(!entry_matches_search(&e, "python"));
+
+        // Match by custom rule
+        e.custom_rule = Some(nodewipe_core::custom_rules::CustomRule {
+            name: "heavy-ml-weights".into(),
+            dir_name: "checkpoints".into(),
+            self_marker: None,
+            parent_marker: None,
+            risk: "low".into(),
+            recipe: None,
+            description: Some("PyTorch checkpoints".into()),
+            ecosystem: "ai".into(),
+        });
+        assert!(entry_matches_search(&e, "heavy-ml"));
+    }
+
+    #[test]
+    fn test_tui_search_filtering_and_rebuild_rows() {
+        let mut app = App::new(
+            PathBuf::from("/test"),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        app.entries = vec![
+            Entry {
+                path: PathBuf::from("/projects/api/target"),
+                kind: ArtifactKind::RustTarget,
+                size_bytes: 2_000_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+            Entry {
+                path: PathBuf::from("/projects/frontend/node_modules"),
+                kind: ArtifactKind::NodeModules,
+                size_bytes: 800_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+            Entry {
+                path: PathBuf::from("/projects/ml/venv"),
+                kind: ArtifactKind::PythonVenv,
+                size_bytes: 400_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+        ];
+
+        // Initially all 3 rows present
+        app.rebuild_rows();
+        assert_eq!(app.rows.len(), 3);
+        assert_eq!(app.visible_entry_count(), 3);
+
+        // Filter by "target"
+        app.search_query = "target".into();
+        app.rebuild_rows();
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.visible_entry_count(), 1);
+
+        // Filter by "frontend"
+        app.search_query = "frontend".into();
+        app.rebuild_rows();
+        assert_eq!(app.rows.len(), 1);
+        assert_eq!(app.visible_entry_count(), 1);
+
+        // Filter by non-existent
+        app.search_query = "nonexistent".into();
+        app.rebuild_rows();
+        assert_eq!(app.rows.len(), 0);
+        assert_eq!(app.cursor, 0);
+
+        // Clear query
+        app.search_query.clear();
+        app.rebuild_rows();
+        assert_eq!(app.rows.len(), 3);
+    }
+
+    #[test]
+    fn test_tui_cycle_sort_all_dimensions() {
+        let mut app = App::new(
+            PathBuf::from("/test"),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        assert_eq!(app.sort_key, SortKey::Size);
+        app.cycle_sort();
+        assert_eq!(app.sort_key, SortKey::Age);
+        app.cycle_sort();
+        assert_eq!(app.sort_key, SortKey::Git);
+        app.cycle_sort();
+        assert_eq!(app.sort_key, SortKey::Ecosystem);
+        app.cycle_sort();
+        assert_eq!(app.sort_key, SortKey::Path);
+        app.cycle_sort();
+        assert_eq!(app.sort_key, SortKey::Size);
+    }
+
+    #[test]
+    fn test_custom_rules_hot_reload() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let root = temp_dir.path().to_path_buf();
+        let mut app = App::new(
+            root.clone(),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        let target_dir = root.join("my_build_cache");
+        std::fs::create_dir_all(&target_dir).unwrap();
+
+        app.entries = vec![Entry {
+            path: target_dir.clone(),
+            kind: ArtifactKind::NodeModules,
+            size_bytes: 1024,
+            last_modified: Some(SystemTime::now()),
+            package_manager: None,
+            workspace_root: None,
+            git_status: None,
+            custom_rule: None,
+        }];
+
+        // Initially no custom rule on entry
+        assert!(app.entries[0].custom_rule.is_none());
+
+        // Create rule file
+        let rule_file = root.join("nodewipe.toml");
+        let rule_content = r#"
+[[rules]]
+name = "My Build Cache"
+dir_name = "my_build_cache"
+ecosystem = "custom"
+"#;
+        std::fs::write(&rule_file, rule_content).unwrap();
+
+        // Advance rules_last_check so check_rules_hot_reload executes
+        app.rules_last_check = Instant::now() - Duration::from_secs(5);
+        app.check_rules_hot_reload();
+
+        assert!(app.entries[0].custom_rule.is_some());
+        assert_eq!(
+            app.entries[0].custom_rule.as_ref().unwrap().name,
+            "My Build Cache"
+        );
+    }
+
+    #[test]
+    fn test_treemap_view_mode_toggle_and_sync() {
+        let mut app = App::new(
+            PathBuf::from("/test"),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        app.entries = vec![
+            Entry {
+                path: PathBuf::from("/test/proj1/node_modules"),
+                kind: ArtifactKind::NodeModules,
+                size_bytes: 50_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+            Entry {
+                path: PathBuf::from("/test/proj2/target"),
+                kind: ArtifactKind::RustTarget,
+                size_bytes: 100_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+        ];
+        app.rebuild_rows();
+
+        assert_eq!(app.view_mode, TuiViewMode::List);
+        app.cursor = 1;
+
+        // Toggle to Treemap
+        app.toggle_view_mode();
+        assert_eq!(app.view_mode, TuiViewMode::Treemap);
+
+        // Tile layout has largest item (target, 100MB) as tile 0, and node_modules (50MB) as tile 1
+        let active_tile = app.active_treemap_tile().expect("Tile should exist");
+        assert_eq!(active_tile.entry_index, Some(1));
+
+        // Toggle back to List
+        app.toggle_view_mode();
+        assert_eq!(app.view_mode, TuiViewMode::List);
+        assert_eq!(app.cursor, 1);
+    }
+
+    #[test]
+    fn test_treemap_selection_sync() {
+        let mut app = App::new(
+            PathBuf::from("/test"),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        app.entries = vec![
+            Entry {
+                path: PathBuf::from("/test/node_modules"),
+                kind: ArtifactKind::NodeModules,
+                size_bytes: 20_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+            Entry {
+                path: PathBuf::from("/test/target"),
+                kind: ArtifactKind::RustTarget,
+                size_bytes: 40_000_000,
+                last_modified: Some(SystemTime::now()),
+                package_manager: None,
+                workspace_root: None,
+                git_status: None,
+                custom_rule: None,
+            },
+        ];
+        app.rebuild_rows();
+
+        app.toggle_view_mode();
+        assert_eq!(app.view_mode, TuiViewMode::Treemap);
+        assert!(app.selected.is_empty());
+
+        // Toggle selection on active tile
+        app.toggle_selected();
+        assert_eq!(app.selected.len(), 1);
+
+        // Select all in Treemap view
+        app.toggle_select_all();
+        assert_eq!(app.selected.len(), 2);
+
+        // Deselect all
+        app.toggle_select_all();
+        assert!(app.selected.is_empty());
+    }
+
+    #[test]
+    fn test_treemap_drilldown_zoom_in_and_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+
+        let sub_dir = root.join("node_modules");
+        let pkg1 = sub_dir.join("lodash");
+        let pkg2 = sub_dir.join("react");
+        std::fs::create_dir_all(&pkg1).unwrap();
+        std::fs::create_dir_all(&pkg2).unwrap();
+        std::fs::write(pkg1.join("index.js"), "console.log(1)").unwrap();
+        std::fs::write(pkg2.join("react.js"), "console.log(2)").unwrap();
+
+        let mut app = App::new(
+            root.clone(),
+            None,
+            None,
+            false,
+            false,
+            true,
+            0,
+            SortKey::Size,
+        );
+
+        app.entries = vec![Entry {
+            path: sub_dir.clone(),
+            kind: ArtifactKind::NodeModules,
+            size_bytes: 10_000,
+            last_modified: Some(SystemTime::now()),
+            package_manager: None,
+            workspace_root: None,
+            git_status: None,
+            custom_rule: None,
+        }];
+        app.rebuild_rows();
+
+        app.toggle_view_mode();
+        assert_eq!(app.view_mode, TuiViewMode::Treemap);
+        assert_eq!(app.treemap_zoom_stack.len(), 0);
+
+        // Zoom into node_modules
+        app.treemap_zoom_in();
+        assert_eq!(app.treemap_zoom_stack.len(), 1);
+        let (title, items) = app.current_treemap_items();
+        assert!(title.contains("node_modules"));
+        assert_eq!(items.len(), 2);
+
+        // Zoom out
+        app.treemap_zoom_out();
+        assert_eq!(app.treemap_zoom_stack.len(), 0);
+
+        // Zoom out again returns to list mode
+        app.treemap_zoom_out();
+        assert_eq!(app.view_mode, TuiViewMode::List);
+    }
+
+    #[test]
+    fn test_truncate_str_unicode_handling() {
+        assert_eq!(truncate_str("hello world", 5), "hello");
+        assert_eq!(truncate_str("abc", 10), "abc");
+        assert_eq!(truncate_str("日本語テスト", 6), "日本語");
+    }
+    #[test]
+    fn test_confirmation_modal_handles_large_selection() {
+        let backend = ratatui::backend::TestBackend::new(80, 24);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        let lines = vec![String::from("artifact cleanup guidance"); 65_534];
+        terminal
+            .draw(|frame| draw_modal(frame, "Confirm cleanup", &lines, false, 0))
+            .unwrap();
     }
 }

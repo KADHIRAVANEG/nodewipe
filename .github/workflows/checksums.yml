@@ -1,30 +1,27 @@
-name: checksums
-
+name: Verify release checksums
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag'
+        description: 'Release tag to verify'
         required: true
         default: 'v1.0.0'
-
 permissions:
-  contents: write
-
+  contents: read
 jobs:
-  generate:
+  verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Generate and upload SHA256SUMS
+      - name: Verify published release integrity and provenance
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
-          mkdir -p /tmp/release-assets
-          cd /tmp/release-assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir .
-          rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
-          echo "Generated SHA256SUMS:"
-          cat SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$ ]]
+          ASSETS=$(mktemp -d)
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS"
+          cd "$ASSETS"
+          sha256sum -c SHA256SUMS
+          while read -r _HASH FILE; do
+            gh attestation verify "${FILE#\*}" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done < SHA256SUMS

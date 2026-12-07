@@ -1,7 +1,9 @@
 pub mod backup;
 pub mod catalog;
 pub mod config;
+pub mod containers;
 pub mod custom_rules;
+pub mod daemon;
 pub mod dedupe;
 pub mod deleter;
 pub mod diff;
@@ -32,10 +34,21 @@ pub use config::{
     Config, Preset, config_path, get_preset, init_default_config, list_presets, load_config,
     remove_preset, save_config, save_preset, set_config_path_override,
 };
+pub use containers::{
+    ContainerArtifact, ContainerCacheKind, ContainerCleaner, ContainerProviderKind,
+    ContainerPruneReport, ContainerScanOptions, ContainerScanReport, DockerEngineAdapter,
+    PodmanAdapter, discover_container_adapters, prune_container_caches, scan_container_caches,
+};
 pub use custom_rules::{
     CustomRule, generate_default_rules_template, global_rules_file, load_active_rules,
     load_global_rules, load_project_rules, load_rules_from_file, load_rules_from_str,
     save_rules_to_file, validate_custom_rule,
+};
+pub use daemon::{
+    DaemonConfig, DaemonRunner, DaemonStatusInfo, DiskPressureAlert, DiskSpaceInfo,
+    WorkspaceWatcher, check_daemon_status, evaluate_disk_pressure, get_disk_space,
+    install_daemon_service, is_pid_alive, read_pid, remove_pid, terminate_process,
+    uninstall_daemon_service, write_pid,
 };
 pub use dedupe::{DedupeOptions, DedupeStats, dedupe_paths};
 pub use deleter::{DeleteMode, DeleteResult, DiscoveredArchive, delete, find_archives, restore};
@@ -71,12 +84,18 @@ pub use plan::{
 pub use profile::ProfileKind;
 pub use rebuild::{RebuildPlan, resolve_rebuild_plan};
 pub use reclaim::{ReclaimCandidate, ReclaimPlan, format_bytes, parse_size_to_bytes, plan_reclaim};
-pub use reflink::{ReflinkDirStats, reflink_dir, supports_reflink};
+pub use reflink::{
+    CloneRangeChunk, CowBackend, CowCapabilities, ReflinkDirStats, align_down_to_cluster,
+    align_up_to_cluster, plan_aligned_clone_chunks, probe_cow_capabilities, reflink_batch,
+    reflink_dir, reflink_file_strict, supports_reflink,
+};
 pub use scanner::{classify_path, classify_path_with_custom, scan};
 pub use stale::{StaleProject, find_stale_projects};
 pub use timeline::{ProjectTimeline, TimelineVerdict, format_timeline_text, inspect_timeline};
 pub use tree::{ArtifactTree, TreeNode, inspect_artifact_tree};
 pub use workspace::{
-    WorkspaceAnalysis, WorkspacePackage, analyze_workspace, annotate_workspace_roots,
-    group_by_workspace,
+    CacheKind, CachePruneItem, CachePruneOptions, CachePruneReport, CachePruneStatus,
+    WorkspaceAnalysis, WorkspaceCacheSummary, WorkspaceManifest, WorkspacePackage,
+    analyze_workspace, annotate_workspace_roots, group_by_workspace, parse_workspace_manifest,
+    prune_monorepo_caches,
 };

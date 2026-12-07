@@ -1,6 +1,8 @@
 mod cli_def;
+mod cmd_daemon;
 mod cmd_doctor;
 mod cmd_stats;
+mod report;
 mod tui;
 mod update;
 
@@ -8,8 +10,9 @@ use anyhow::{Context, Result};
 use clap::Parser;
 pub use cli_def::BANNER;
 use cli_def::{
-    BackupsAction, Cli, Command, ConfigAction, DeleteModeArg, IgnoreCommand, PinCommand,
-    PlanAction, PresetArg, PresetCommand, ProfileArg, RulesAction, SortKey,
+    BackupsAction, Cli, Command, ConfigAction, ContainerProviderArg, ContainersAction,
+    DeleteModeArg, IgnoreCommand, PinCommand, PlanAction, PresetArg, PresetCommand, ProfileArg,
+    RulesAction, ScanFormat, SortKey,
 };
 use nodewipe_core::history::{format_date, now_unix};
 use nodewipe_core::{
@@ -71,16 +74,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
     }
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(&config));
 
     let profile = map_profile_arg(cli.profile);
     if let Some(prof) = profile {
@@ -128,6 +122,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     profile,
                     None,
                     None,
+                    None,
                     !cli.serial,
                     !cli.no_git,
                 )
@@ -159,6 +154,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             stale_days,
             preset,
             export,
+            format,
             save_snapshot,
         }) => {
             let scan_root = sub_path.unwrap_or(root);
@@ -184,7 +180,42 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 preset,
                 profile,
                 export,
+                format,
                 save_snapshot,
+                !cli.serial,
+                !cli.no_git,
+            )
+        }
+        Some(Command::Report {
+            path: sub_path,
+            output,
+            open,
+            min_mb,
+            older_than,
+            stale_days,
+            preset,
+        }) => {
+            let report_root = sub_path.unwrap_or(root);
+            let report_ignore = if cli.no_ignore_file {
+                nodewipe_core::Gitignore::empty()
+            } else {
+                load_ignore_patterns(&report_root)
+            };
+            let effective_min_mb = min_mb.or(config.default_min_mb).unwrap_or(0);
+            let effective_sort =
+                parse_sort_key(config.default_sort.as_deref()).unwrap_or(SortKey::Size);
+            cmd_report(
+                &report_root,
+                output,
+                open,
+                effective_min_mb,
+                exclude_kinds,
+                report_ignore,
+                older_than,
+                effective_sort,
+                stale_days,
+                preset,
+                profile,
                 !cli.serial,
                 !cli.no_git,
             )
@@ -299,7 +330,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             cmd_timeline(&time_path, cli.json, cli.no_git)
         }
-        Some(Command::Workspace { path: sub_path }) => {
+        Some(Command::Workspace {
+            path: sub_path,
+            prune_caches,
+            cache_roots,
+            max_age,
+            dry_run,
+            yes,
+            global_daemons,
+        }) => {
             let ws_path = if sub_path == Path::new(".") {
                 root
             } else {
@@ -311,6 +350,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 cli.serial,
                 cli.no_git,
                 cli.no_ignore_file,
+                prune_caches,
+                max_age,
+                dry_run,
+                yes,
+                global_daemons,
+                cache_roots,
             )
         }
         Some(Command::Backups {
@@ -346,6 +391,185 @@ fn run(cli: Cli) -> Result<ExitCode> {
         ),
         Some(Command::Rules { action, path }) => {
             cmd_rules(action, path, cli.rules.as_deref(), &root, cli.json)
+        }
+        Some(Command::Containers { action, provider }) => {
+            cmd_containers(action, provider, cli.json)
+        }
+        Some(Command::Daemon { action }) => cmd_daemon::run(action),
+    }
+}
+
+fn cmd_containers(
+    action: Option<ContainersAction>,
+    provider: Option<ContainerProviderArg>,
+    json: bool,
+) -> Result<ExitCode> {
+    let provider_filter = provider.map(|p| match p {
+        ContainerProviderArg::Docker => nodewipe_core::ContainerProviderKind::Docker,
+        ContainerProviderArg::Podman => nodewipe_core::ContainerProviderKind::Podman,
+        ContainerProviderArg::Colima => nodewipe_core::ContainerProviderKind::Colima,
+    });
+
+    let build_custom_sockets =
+        |sock_opt: Option<String>| -> Vec<(nodewipe_core::ContainerProviderKind, String)> {
+            if let Some(s) = sock_opt {
+                let prov = provider_filter.unwrap_or_else(|| {
+                    if s.contains("podman") {
+                        nodewipe_core::ContainerProviderKind::Podman
+                    } else if s.contains("colima") {
+                        nodewipe_core::ContainerProviderKind::Colima
+                    } else {
+                        nodewipe_core::ContainerProviderKind::Docker
+                    }
+                });
+                vec![(prov, s)]
+            } else {
+                Vec::new()
+            }
+        };
+
+    let act = action.unwrap_or(ContainersAction::Scan {
+        all: false,
+        socket: None,
+    });
+
+    match act {
+        ContainersAction::Scan { all, socket } => {
+            let opts = nodewipe_core::ContainerScanOptions {
+                include_all: all,
+                force_all: false,
+                include_volumes: false,
+                provider_filter,
+                custom_sockets: build_custom_sockets(socket),
+            };
+            let reports = nodewipe_core::scan_container_caches(&opts);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&reports)?);
+                return Ok(ExitCode::SUCCESS);
+            }
+
+            println!(
+                "\n {} Container & BuildKit Cache Audit\n",
+                nodewipe_core::icons::PACKAGE
+            );
+            if reports.is_empty() {
+                println!(" No container daemon sockets detected on this host.\n");
+                return Ok(ExitCode::SUCCESS);
+            }
+
+            for rep in &reports {
+                let status = if rep.available {
+                    format!(
+                        "ONLINE ({} running containers, {} reclaimable)",
+                        rep.running_containers_count, rep.formatted_reclaimable
+                    )
+                } else {
+                    format!("OFFLINE ({})", rep.status_message)
+                };
+                println!(
+                    " [{:<6}] {} — {}",
+                    rep.provider.label(),
+                    rep.endpoint,
+                    status
+                );
+                if rep.available && !rep.artifacts.is_empty() {
+                    println!(
+                        " ────────────────────────────────────────────────────────────────────────"
+                    );
+                    for art in &rep.artifacts {
+                        let tag = if art.in_use {
+                            "IN USE"
+                        } else if art.reclaimable {
+                            "RECLAIMABLE"
+                        } else {
+                            "PROTECTED"
+                        };
+                        println!(
+                            "  • {:<16} {:>9}  [{:<11}]  {}  ({})",
+                            art.kind.label(),
+                            art.formatted_size,
+                            tag,
+                            art.short_id,
+                            art.description
+                        );
+                    }
+                    println!();
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ContainersAction::Prune {
+            dry_run,
+            all,
+            force_all,
+            volumes,
+            yes,
+            socket,
+        } => {
+            if !dry_run && !yes {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "error": "Refusing to prune container caches without --yes (or pass --dry-run to preview)" })
+                    );
+                } else {
+                    eprintln!(
+                        "refusing to prune container caches without --yes (pass --dry-run to preview)"
+                    );
+                }
+                return Ok(ExitCode::FAILURE);
+            }
+
+            let opts = nodewipe_core::ContainerScanOptions {
+                include_all: all,
+                force_all,
+                include_volumes: volumes,
+                provider_filter,
+                custom_sockets: build_custom_sockets(socket),
+            };
+            let reports = nodewipe_core::prune_container_caches(&opts, dry_run);
+            let exit = if !dry_run
+                && (reports.is_empty()
+                    || reports
+                        .iter()
+                        .any(|report| !report.available || !report.errors.is_empty()))
+            {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&reports)?);
+                return Ok(exit);
+            }
+
+            let mode_tag = if dry_run { " [DRY-RUN]" } else { "" };
+            println!(
+                "\n {} Container Cache Prune{}\n",
+                nodewipe_core::icons::PACKAGE,
+                mode_tag
+            );
+            if reports.is_empty() {
+                println!(" No reachable container runtimes found to prune.\n");
+                return Ok(exit);
+            }
+
+            for rep in &reports {
+                println!(
+                    " [{:<6}] {} — {} ({} pruned, {} protected, {})",
+                    rep.provider.label(),
+                    rep.endpoint,
+                    rep.message,
+                    rep.pruned_items,
+                    rep.skipped_protected_items,
+                    rep.formatted_reclaimed
+                );
+                for error in &rep.errors {
+                    eprintln!("  {error}");
+                }
+            }
+            println!();
+            Ok(exit)
         }
     }
 }
@@ -587,16 +811,7 @@ fn cmd_reclaim(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
     if let Some(prof) = profile {
         for kind in ArtifactKind::ALL {
             if !prof.includes_kind(*kind) && !exclude_kinds.contains(kind) {
@@ -823,6 +1038,8 @@ fn cmd_preset(
                     SortKey::Size => "size".into(),
                     SortKey::Age => "age".into(),
                     SortKey::Git => "git".into(),
+                    SortKey::Ecosystem => "ecosystem".into(),
+                    SortKey::Path => "path".into(),
                 }),
                 description,
             };
@@ -959,6 +1176,7 @@ fn run_saved_preset(name: &str, cli: &Cli, config: &nodewipe_core::Config) -> Re
         profile,
         None,
         None,
+        None,
         !cli.serial,
         !cli.no_git,
     )
@@ -1036,13 +1254,90 @@ fn cmd_timeline(path: &Path, json: bool, no_git: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_workspace(
     path: &Path,
     json: bool,
     serial: bool,
     no_git: bool,
     no_ignore_file: bool,
+    prune_caches: bool,
+    max_age: u64,
+    dry_run: bool,
+    yes: bool,
+    global_daemons: bool,
+    cache_roots: Vec<PathBuf>,
 ) -> Result<ExitCode> {
+    if prune_caches {
+        if !dry_run && !yes {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({ "error": "Refusing to prune workspace caches without --yes (or pass --dry-run to preview)" })
+                );
+            } else {
+                eprintln!(
+                    "refusing to prune workspace caches without --yes (pass --dry-run to preview)"
+                );
+            }
+            return Ok(ExitCode::FAILURE);
+        }
+
+        let prune_report =
+            nodewipe_core::prune_monorepo_caches(&nodewipe_core::CachePruneOptions {
+                root: path.to_path_buf(),
+                max_age_days: max_age,
+                dry_run,
+                include_global_caches: global_daemons,
+                extra_cache_roots: cache_roots,
+            })?;
+
+        if json {
+            println!("{}", serde_json::to_string_pretty(&prune_report)?);
+        } else {
+            let mode_tag = if dry_run { " [DRY-RUN]" } else { "" };
+            println!(
+                "\n {} Workspace Cache Pruning{} — {} (threshold: {}d+)\n",
+                nodewipe_core::icons::PACKAGE,
+                mode_tag,
+                path.display(),
+                prune_report.max_age_days
+            );
+            for item in &prune_report.items {
+                let status_label = match item.status {
+                    nodewipe_core::CachePruneStatus::Pruned => "PRUNED",
+                    nodewipe_core::CachePruneStatus::WouldPrune => "WOULD PRUNE",
+                    nodewipe_core::CachePruneStatus::SkippedFresh => "KEEP (FRESH)",
+                    nodewipe_core::CachePruneStatus::SkippedActiveLock => "SKIP (LOCKED)",
+                    nodewipe_core::CachePruneStatus::SkippedPinned => "SKIP (PINNED)",
+                    nodewipe_core::CachePruneStatus::Error => "ERROR",
+                };
+                let reason = item
+                    .reason
+                    .as_deref()
+                    .map(|r| format!(" - {r}"))
+                    .unwrap_or_default();
+                println!(
+                    "  [{:<12}] {:<16} {:>9} ({:>3}d)  {}{}",
+                    status_label,
+                    item.kind.label(),
+                    item.formatted_size,
+                    item.age_days,
+                    item.path.display(),
+                    reason
+                );
+            }
+            println!(
+                "\n Summary: {} targeted ({} reclaimable), {} fresh preserved, {} active-lock skipped\n",
+                prune_report.pruned_count,
+                prune_report.formatted_reclaimable,
+                prune_report.skipped_fresh_count,
+                prune_report.skipped_locked_count
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
     let ignore_patterns = if no_ignore_file {
         nodewipe_core::Gitignore::empty()
     } else {
@@ -1068,7 +1363,7 @@ fn cmd_workspace(
                 );
             } else {
                 println!(
-                    "\n No monorepo workspace marker (pnpm-workspace.yaml, turbo.json, Cargo.toml [workspace], etc.) found at {}.",
+                    "\n No monorepo workspace marker (pnpm-workspace.yaml, turbo.json, nx.json, Cargo.toml [workspace], etc.) found at {}.",
                     path.display()
                 );
             }
@@ -1085,16 +1380,37 @@ fn cmd_workspace(
             analysis.root.display(),
             analysis.workspace_type
         );
+        if !analysis.declared_patterns.is_empty() {
+            println!(
+                " Declared Manifest Globs:  {}",
+                analysis.declared_patterns.join(", ")
+            );
+        }
         println!(
-            " Total Artifact Footprint: {} across {} member packages",
+            " Total Artifact Footprint: {} across {} member packages ({} manifest targets resolved)",
             analysis.formatted_total,
-            analysis.member_packages.len()
+            analysis.member_packages.len(),
+            analysis.resolved_member_count
         );
         if analysis.shared_root_artifact_bytes > 0 {
             println!(
                 " Shared Root Artifacts:    {}",
                 nodewipe_core::format_bytes(analysis.shared_root_artifact_bytes)
             );
+        }
+        if !analysis.cache_summary.is_empty() {
+            println!("\n Computation & Daemon Caches:");
+            for c in &analysis.cache_summary {
+                let lock_tag = if c.locked { " [LOCKED]" } else { "" };
+                println!(
+                    "  • {:<18} {:>9}  ({} files){}  {}",
+                    c.kind.label(),
+                    c.formatted_size,
+                    c.entry_count,
+                    lock_tag,
+                    c.path.display()
+                );
+            }
         }
         println!("\n Member Packages (sorted by size):");
         println!(" ────────────────────────────────────────────────────────────────────────");
@@ -1264,16 +1580,7 @@ fn cmd_diff(
     };
 
     let mut exclude_kinds = Vec::new();
-    if let Some(defaults) = &config.default_exclude_types {
-        match parse_exclude_types(defaults) {
-            Ok(kinds) => exclude_kinds.extend(kinds),
-            Err(e) => {
-                eprintln!(
-                    "warning: invalid artifact type in config default_exclude_types: {e} (skipping)"
-                );
-            }
-        }
-    }
+    exclude_kinds.extend(configured_excludes(config));
 
     let opts = ScanOptions {
         root: path.to_path_buf(),
@@ -1325,9 +1632,7 @@ fn cmd_plan(
             };
 
             let mut exclude_kinds = Vec::new();
-            if let Some(defaults) = &config.default_exclude_types {
-                exclude_kinds.extend(parse_exclude_types(defaults)?);
-            }
+            exclude_kinds.extend(configured_excludes(config));
 
             let opts = ScanOptions {
                 root: scan_root.clone(),
@@ -2036,6 +2341,17 @@ fn type_help() -> String {
         .join(", ")
 }
 
+fn configured_excludes(config: &nodewipe_core::Config) -> Vec<ArtifactKind> {
+    let mut kinds = Vec::new();
+    for value in config.default_exclude_types.as_deref().unwrap_or_default() {
+        match parse_exclude_types(std::slice::from_ref(value)) {
+            Ok(parsed) => kinds.extend(parsed),
+            Err(error) => eprintln!("warning: invalid config artifact type: {error} (skipping)"),
+        }
+    }
+    kinds
+}
+
 fn parse_exclude_types(raw: &[String]) -> Result<Vec<ArtifactKind>> {
     raw.iter()
         .map(|s| {
@@ -2253,9 +2569,16 @@ fn cmd_dedupe(
     }
 
     if !json {
+        let caps = nodewipe_core::probe_cow_capabilities(&paths[0]);
         println!(
-            "\n nodewipe dedupe — analyzing identical files across {} target(s) …\n",
+            "\n nodewipe dedupe — analyzing identical files across {} target(s) …",
             paths.len()
+        );
+        println!(
+            " CoW Backend:              {} ({}, {} B clusters)\n",
+            caps.backend.label(),
+            caps.filesystem_type,
+            caps.cluster_size_bytes
         );
         if dry_run {
             println!(
@@ -2316,6 +2639,8 @@ pub fn parse_sort_key(s: Option<&str>) -> Option<SortKey> {
         "size" => Some(SortKey::Size),
         "age" => Some(SortKey::Age),
         "git" => Some(SortKey::Git),
+        "eco" | "ecosystem" | "kind" => Some(SortKey::Ecosystem),
+        "path" => Some(SortKey::Path),
         _ => None,
     }
 }
@@ -2348,15 +2673,24 @@ pub fn sort_entries_by_key(entries: &mut [Entry], sort: SortKey) {
                 ga.cmp(gb)
             });
         }
+        SortKey::Ecosystem => {
+            entries.sort_by(|a, b| {
+                a.kind
+                    .label()
+                    .cmp(b.kind.label())
+                    .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+            });
+        }
+        SortKey::Path => {
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cmd_scan(
+fn execute_scan_pipeline(
     root: &Path,
-    json: bool,
     min_mb: u64,
-    grouped: bool,
     mut exclude_kinds: Vec<ArtifactKind>,
     ignore_patterns: nodewipe_core::Gitignore,
     older_than: Option<String>,
@@ -2364,11 +2698,10 @@ fn cmd_scan(
     stale_days: Option<u64>,
     preset: Option<PresetArg>,
     profile: Option<nodewipe_core::ProfileKind>,
-    export: Option<PathBuf>,
     save_snapshot: Option<Option<PathBuf>>,
     parallel: bool,
     inspect_git: bool,
-) -> Result<ExitCode> {
+) -> Result<(Vec<Entry>, Vec<nodewipe_core::StaleProject>)> {
     if let Some(prof) = profile {
         for kind in ArtifactKind::ALL {
             if !prof.includes_kind(*kind) && !exclude_kinds.contains(kind) {
@@ -2391,6 +2724,7 @@ fn cmd_scan(
                 ArtifactKind::PnpmIgnored,
                 ArtifactKind::NextCache,
                 ArtifactKind::TurboCache,
+                ArtifactKind::NxCache,
                 ArtifactKind::GenericDist,
                 ArtifactKind::PlaywrightBrowsers,
                 ArtifactKind::CypressCache,
@@ -2431,6 +2765,7 @@ fn cmd_scan(
                 ArtifactKind::ZigCache,
                 ArtifactKind::ElixirBuild,
                 ArtifactKind::MesonBuild,
+                ArtifactKind::BazelCache,
             ],
         };
 
@@ -2491,143 +2826,255 @@ fn cmd_scan(
         Vec::new()
     };
 
-    if grouped {
-        let groups = group_by_workspace(entries.clone());
-        if json {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&groups.into_values().collect::<Vec<_>>())?
-            );
-        } else {
-            for group in groups.values() {
-                println!(
-                    "\n{} ({})",
-                    group.root.display(),
-                    human_size(group.total_size_bytes)
-                );
-                for e in &group.entries {
+    Ok((entries, stale))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_scan(
+    root: &Path,
+    json: bool,
+    min_mb: u64,
+    grouped: bool,
+    exclude_kinds: Vec<ArtifactKind>,
+    ignore_patterns: nodewipe_core::Gitignore,
+    older_than: Option<String>,
+    sort: SortKey,
+    stale_days: Option<u64>,
+    preset: Option<PresetArg>,
+    profile: Option<nodewipe_core::ProfileKind>,
+    export: Option<PathBuf>,
+    format: Option<ScanFormat>,
+    save_snapshot: Option<Option<PathBuf>>,
+    parallel: bool,
+    inspect_git: bool,
+) -> Result<ExitCode> {
+    let (entries, stale) = execute_scan_pipeline(
+        root,
+        min_mb,
+        exclude_kinds,
+        ignore_patterns,
+        older_than,
+        sort,
+        stale_days,
+        preset,
+        profile,
+        save_snapshot,
+        parallel,
+        inspect_git,
+    )?;
+
+    let effective_format = format.unwrap_or(if json {
+        ScanFormat::Json
+    } else {
+        ScanFormat::Table
+    });
+
+    match effective_format {
+        ScanFormat::Html => {
+            let html = report::generate_html_report(root, &entries, &stale)?;
+            println!("{html}");
+        }
+        ScanFormat::Csv => {
+            print!("{}", format_csv_results(&entries));
+        }
+        ScanFormat::Json | ScanFormat::Table => {
+            let emit_json = effective_format == ScanFormat::Json;
+            if grouped {
+                let groups = group_by_workspace(entries.clone());
+                if emit_json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&groups.into_values().collect::<Vec<_>>())?
+                    );
+                } else {
+                    for group in groups.values() {
+                        println!(
+                            "\n{} ({})",
+                            group.root.display(),
+                            human_size(group.total_size_bytes)
+                        );
+                        for e in &group.entries {
+                            let git_info = match &e.git_status {
+                                Some(git) => {
+                                    let branch = git.branch.as_deref().unwrap_or("?");
+                                    let dirty = if git.is_dirty { "*" } else { "" };
+                                    let merged = if git.is_merged { " [merged]" } else { "" };
+                                    format!(
+                                        "({} {branch}{dirty}{merged}) ",
+                                        nodewipe_core::icons::GIT_BRANCH
+                                    )
+                                }
+                                None => String::new(),
+                            };
+                            println!(
+                                "  {}  {}  {}{}",
+                                human_size(e.size_bytes),
+                                kind_display(e),
+                                git_info,
+                                e.path.display()
+                            );
+                        }
+                    }
+                }
+            } else if emit_json {
+                let out = serde_json::json!({
+                    "entries": entries,
+                    "stale_projects": stale,
+                });
+                println!("{}", serde_json::to_string_pretty(&out)?);
+            } else {
+                let total: u64 = entries.iter().map(|e| e.size_bytes).sum();
+                let now = SystemTime::now();
+                for e in &entries {
+                    let age_str = match e.last_modified {
+                        Some(mtime) => {
+                            let days = now
+                                .duration_since(mtime)
+                                .map(|d| d.as_secs() / 86400)
+                                .unwrap_or(0);
+                            format!("{:>4}d", days)
+                        }
+                        None => "   ?d".to_string(),
+                    };
+                    let is_pinned = nodewipe_core::is_path_pinned(&e.path);
+                    let pin_tag = if is_pinned {
+                        format!(" {} [PINNED]", nodewipe_core::icons::PIN)
+                    } else {
+                        String::new()
+                    };
                     let git_info = match &e.git_status {
                         Some(git) => {
                             let branch = git.branch.as_deref().unwrap_or("?");
                             let dirty = if git.is_dirty { "*" } else { "" };
                             let merged = if git.is_merged { " [merged]" } else { "" };
                             format!(
-                                "({} {branch}{dirty}{merged}) ",
+                                "({} {branch}{dirty}{merged})",
                                 nodewipe_core::icons::GIT_BRANCH
                             )
                         }
                         None => String::new(),
                     };
-                    println!(
-                        "  {}  {}  {}{}",
-                        human_size(e.size_bytes),
-                        kind_display(e),
-                        git_info,
-                        e.path.display()
-                    );
-                }
-            }
-        }
-    } else if json {
-        let out = serde_json::json!({
-            "entries": entries,
-            "stale_projects": stale,
-        });
-        println!("{}", serde_json::to_string_pretty(&out)?);
-    } else {
-        let total: u64 = entries.iter().map(|e| e.size_bytes).sum();
-        let now = SystemTime::now();
-        for e in &entries {
-            let age_str = match e.last_modified {
-                Some(mtime) => {
-                    let days = now
-                        .duration_since(mtime)
-                        .map(|d| d.as_secs() / 86400)
-                        .unwrap_or(0);
-                    format!("{:>4}d", days)
-                }
-                None => "   ?d".to_string(),
-            };
-            let is_pinned = nodewipe_core::is_path_pinned(&e.path);
-            let pin_tag = if is_pinned {
-                format!(" {} [PINNED]", nodewipe_core::icons::PIN)
-            } else {
-                String::new()
-            };
-            let git_info = match &e.git_status {
-                Some(git) => {
-                    let branch = git.branch.as_deref().unwrap_or("?");
-                    let dirty = if git.is_dirty { "*" } else { "" };
-                    let merged = if git.is_merged { " [merged]" } else { "" };
-                    format!(
-                        "({} {branch}{dirty}{merged})",
-                        nodewipe_core::icons::GIT_BRANCH
-                    )
-                }
-                None => String::new(),
-            };
-            if git_info.is_empty() {
-                println!(
-                    "{}  {}  {}{pin_tag}  {}",
-                    human_size(e.size_bytes),
-                    age_str,
-                    kind_display(e),
-                    e.path.display()
-                );
-            } else {
-                println!(
-                    "{}  {}  {}  {:<22}{pin_tag}  {}",
-                    human_size(e.size_bytes),
-                    age_str,
-                    kind_display(e),
-                    git_info,
-                    e.path.display()
-                );
-            }
-        }
-        println!(
-            "\n{} artifacts found, {} reclaimable",
-            entries.len(),
-            human_size(total)
-        );
-
-        if !stale.is_empty() {
-            println!(
-                "\n {} likely-abandoned project{} (source untouched for {}+ days):\n",
-                stale.len(),
-                if stale.len() == 1 { "" } else { "s" },
-                stale_days.unwrap_or(90),
-            );
-            for s in &stale {
-                let git_info = match &s.git_branch {
-                    Some(b) => {
-                        let dirty = if s.is_dirty { "*" } else { "" };
-                        let merged = if s.is_merged { " [merged]" } else { "" };
-                        format!("({b}{dirty}{merged}) ")
+                    if git_info.is_empty() {
+                        println!(
+                            "{}  {}  {}{pin_tag}  {}",
+                            human_size(e.size_bytes),
+                            age_str,
+                            kind_display(e),
+                            e.path.display()
+                        );
+                    } else {
+                        println!(
+                            "{}  {}  {}  {:<22}{pin_tag}  {}",
+                            human_size(e.size_bytes),
+                            age_str,
+                            kind_display(e),
+                            git_info,
+                            e.path.display()
+                        );
                     }
-                    None => String::new(),
-                };
+                }
                 println!(
-                    "   {} days   {}   {}{}",
-                    s.stale_days,
-                    human_size(s.reclaimable_bytes),
-                    git_info,
-                    s.root.display(),
+                    "\n{} artifacts found, {} reclaimable",
+                    entries.len(),
+                    human_size(total)
                 );
+
+                if !stale.is_empty() {
+                    println!(
+                        "\n {} likely-abandoned project{} (source untouched for {}+ days):\n",
+                        stale.len(),
+                        if stale.len() == 1 { "" } else { "s" },
+                        stale_days.unwrap_or(90),
+                    );
+                    for s in &stale {
+                        let git_info = match &s.git_branch {
+                            Some(b) => {
+                                let dirty = if s.is_dirty { "*" } else { "" };
+                                let merged = if s.is_merged { " [merged]" } else { "" };
+                                format!("({b}{dirty}{merged}) ")
+                            }
+                            None => String::new(),
+                        };
+                        println!(
+                            "   {} days   {}   {}{}",
+                            s.stale_days,
+                            human_size(s.reclaimable_bytes),
+                            git_info,
+                            s.root.display(),
+                        );
+                    }
+                    println!();
+                }
             }
-            println!();
         }
     }
 
     if let Some(export_path) = export {
-        export_scan_results(&export_path, &entries, &stale)?;
-        if !json {
+        export_scan_results(&export_path, root, &entries, &stale)?;
+        if effective_format == ScanFormat::Table {
             eprintln!(
                 "Exported {} results to {}",
                 entries.len(),
                 export_path.display()
             );
         }
+    }
+
+    Ok(ExitCode::SUCCESS)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_report(
+    root: &Path,
+    output: Option<PathBuf>,
+    open: bool,
+    min_mb: u64,
+    exclude_kinds: Vec<ArtifactKind>,
+    ignore_patterns: nodewipe_core::Gitignore,
+    older_than: Option<String>,
+    sort: SortKey,
+    stale_days: Option<u64>,
+    preset: Option<PresetArg>,
+    profile: Option<nodewipe_core::ProfileKind>,
+    parallel: bool,
+    inspect_git: bool,
+) -> Result<ExitCode> {
+    let (entries, stale) = execute_scan_pipeline(
+        root,
+        min_mb,
+        exclude_kinds,
+        ignore_patterns,
+        older_than,
+        sort,
+        stale_days,
+        preset,
+        profile,
+        None,
+        parallel,
+        inspect_git,
+    )?;
+
+    let html = report::generate_html_report(root, &entries, &stale)?;
+
+    let target_file = match output {
+        Some(path) => Some(path),
+        None if open => Some(std::env::temp_dir().join("nodewipe-audit-report.html")),
+        None => None,
+    };
+
+    if let Some(dest) = target_file {
+        std::fs::write(&dest, &html)
+            .with_context(|| format!("writing HTML report to {}", dest.display()))?;
+        eprintln!(
+            "Wrote HTML storage audit report ({} entries) to {}",
+            entries.len(),
+            dest.display()
+        );
+        if open {
+            tui::open_browser(&dest.to_string_lossy());
+        }
+    } else {
+        println!("{html}");
     }
 
     Ok(ExitCode::SUCCESS)
@@ -2650,48 +3097,58 @@ fn escape_csv_field(s: &str) -> String {
     sanitized.replace('"', "\"\"")
 }
 
+fn format_csv_results(entries: &[Entry]) -> String {
+    let mut wtr = String::from(
+        "path,kind,size_bytes,package_manager,last_modified_unix,git_branch,git_dirty,git_merged\n",
+    );
+    for e in entries {
+        let pm = e
+            .package_manager
+            .map(|p| format!("{p:?}"))
+            .unwrap_or_default();
+        let mtime = e
+            .last_modified
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_default();
+        let (branch, dirty, merged) = match &e.git_status {
+            Some(g) => (
+                g.branch.as_deref().unwrap_or(""),
+                if g.is_dirty { "true" } else { "false" },
+                if g.is_merged { "true" } else { "false" },
+            ),
+            None => ("", "", ""),
+        };
+        wtr.push_str(&format!(
+            "\"{}\",\"{}\",{},\"{}\",{},\"{}\",{},{}\n",
+            escape_csv_field(&e.path.to_string_lossy()),
+            escape_csv_field(e.kind.slug()),
+            e.size_bytes,
+            escape_csv_field(&pm),
+            mtime,
+            escape_csv_field(branch),
+            dirty,
+            merged,
+        ));
+    }
+    wtr
+}
+
 fn export_scan_results(
     path: &Path,
+    root: &Path,
     entries: &[Entry],
     stale: &[nodewipe_core::StaleProject],
 ) -> Result<()> {
     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("csv") {
-        let mut wtr = String::from(
-            "path,kind,size_bytes,package_manager,last_modified_unix,git_branch,git_dirty,git_merged\n",
-        );
-        for e in entries {
-            let pm = e
-                .package_manager
-                .map(|p| format!("{p:?}"))
-                .unwrap_or_default();
-            let mtime = e
-                .last_modified
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs().to_string())
-                .unwrap_or_default();
-            let (branch, dirty, merged) = match &e.git_status {
-                Some(g) => (
-                    g.branch.as_deref().unwrap_or(""),
-                    if g.is_dirty { "true" } else { "false" },
-                    if g.is_merged { "true" } else { "false" },
-                ),
-                None => ("", "", ""),
-            };
-            wtr.push_str(&format!(
-                "\"{}\",\"{}\",{},\"{}\",{},\"{}\",{},{}\n",
-                escape_csv_field(&e.path.to_string_lossy()),
-                escape_csv_field(e.kind.slug()),
-                e.size_bytes,
-                escape_csv_field(&pm),
-                mtime,
-                escape_csv_field(branch),
-                dirty,
-                merged,
-            ));
-        }
-        std::fs::write(path, wtr)
+        let csv = format_csv_results(entries);
+        std::fs::write(path, csv)
             .with_context(|| format!("writing CSV export to {}", path.display()))?;
+    } else if ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm") {
+        let html = report::generate_html_report(root, entries, stale)?;
+        std::fs::write(path, html)
+            .with_context(|| format!("writing HTML export to {}", path.display()))?;
     } else {
         let out = serde_json::json!({
             "entries": entries,
@@ -2716,13 +3173,41 @@ fn cmd_delete(
         return Ok(ExitCode::FAILURE);
     }
 
-    print_risk_warnings(&paths);
+    if !json {
+        for path in &paths {
+            if let Ok(lines) = nodewipe_core::explain::cleanup_guidance(path, mode) {
+                for line in lines {
+                    eprintln!("{line}");
+                }
+            }
+        }
+    }
 
     if dry_run {
-        for p in &paths {
-            println!("would delete ({mode:?}): {}", p.display());
+        let preview: Vec<_> = paths.iter().map(|path| {
+            let error = nodewipe_core::deleter::validate_delete(path, mode)
+                .err().map(|e| e.to_string());
+            serde_json::json!({ "path": path, "mode": mode, "eligible": error.is_none(), "error": error })
+        }).collect();
+        if json {
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+        } else {
+            for item in &preview {
+                if item["eligible"] == true {
+                    println!(
+                        "would delete ({mode:?}): {}",
+                        item["path"].as_str().unwrap_or_default()
+                    );
+                } else {
+                    println!("skipped {}: {}", item["path"], item["error"]);
+                }
+            }
         }
-        return Ok(ExitCode::SUCCESS);
+        return Ok(if preview.iter().any(|item| item["eligible"] == false) {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
 
     if !yes {
@@ -2799,16 +3284,6 @@ fn cmd_restore(archive: &Path, json: bool) -> Result<ExitCode> {
         Err(e) => {
             eprintln!("failed to restore {}: {e:#}", archive.display());
             Ok(ExitCode::FAILURE)
-        }
-    }
-}
-
-fn print_risk_warnings(paths: &[PathBuf]) {
-    for p in paths {
-        if let Some(kind) = nodewipe_core::classify_path(p)
-            && let Some(note) = kind.risk_note()
-        {
-            eprintln!("WARNING [{}] {}\n  {}\n", kind.label(), p.display(), note);
         }
     }
 }
@@ -3101,6 +3576,10 @@ mod tests {
         assert_eq!(parse_sort_key(Some("SIZE")), Some(SortKey::Size));
         assert_eq!(parse_sort_key(Some("age")), Some(SortKey::Age));
         assert_eq!(parse_sort_key(Some("git")), Some(SortKey::Git));
+        assert_eq!(parse_sort_key(Some("eco")), Some(SortKey::Ecosystem));
+        assert_eq!(parse_sort_key(Some("ecosystem")), Some(SortKey::Ecosystem));
+        assert_eq!(parse_sort_key(Some("path")), Some(SortKey::Path));
+        assert_eq!(parse_sort_key(Some("PATH")), Some(SortKey::Path));
         assert_eq!(parse_sort_key(Some("invalid")), None);
         assert_eq!(parse_sort_key(None), None);
 
@@ -3288,7 +3767,20 @@ mod tests {
         assert_eq!(code_tree, ExitCode::SUCCESS);
 
         // Test cmd_workspace
-        let code_ws = cmd_workspace(root, true, true, true, true).unwrap();
+        let code_ws = cmd_workspace(
+            root,
+            true,
+            true,
+            true,
+            true,
+            false,
+            14,
+            false,
+            false,
+            false,
+            Vec::new(),
+        )
+        .unwrap();
         assert_eq!(code_ws, ExitCode::SUCCESS);
     }
 
