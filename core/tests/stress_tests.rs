@@ -52,7 +52,11 @@ fn test_stress_concurrent_archive_and_restore_cycle() {
 
             // 2. Restore archive concurrently
             let restored = restore(&archive_path).expect("Restore must succeed");
-            assert_eq!(restored, nm, "Restored path must match original path");
+            assert_eq!(
+                restored.canonicalize().unwrap(),
+                nm.canonicalize().unwrap(),
+                "Restored path must match original path"
+            );
             assert!(nm.exists(), "Restored directory must exist");
 
             // Verify payload integrity

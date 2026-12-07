@@ -436,7 +436,7 @@ fn test_archive_preserves_symlinks_without_dereference() {
     let archive_path = res.archive_path.expect("archive_path should be set");
 
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
 
     // Verify that the restored link is still a symlink, NOT dereferenced into a regular file
     let restored_link = nm.join("symlink.js");
@@ -707,7 +707,7 @@ fn test_restore_refuses_overwrite_on_broken_symlink() {
     // Cleanup broken symlink and restore must then succeed
     std::fs::remove_file(&nm).unwrap();
     let restored = restore(&archive_path).unwrap();
-    assert_eq!(restored, nm);
+    assert_eq!(restored.canonicalize().unwrap(), nm.canonicalize().unwrap());
     assert!(nm.exists());
 }
 
