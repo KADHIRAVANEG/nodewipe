@@ -264,6 +264,7 @@ fn benchmark_snapshot_diffing_throughput() {
 #[test]
 fn benchmark_reclaim_budget_optimizer() {
     let now = std::time::SystemTime::now();
+    let workspace = tempdir().unwrap();
 
     // Create 300 candidates with varied sizes and risk levels
     let mut entries = Vec::with_capacity(300);
@@ -274,7 +275,7 @@ fn benchmark_reclaim_budget_optimizer() {
             _ => (ArtifactKind::PythonVenv, 80 * 1024 * 1024), // 80MB (moderate risk)
         };
         entries.push(Entry {
-            path: PathBuf::from(format!("/home/dev/proj_{i}")),
+            path: workspace.path().join(format!("proj_{i}")),
             size_bytes: size,
             kind,
             package_manager: None,
