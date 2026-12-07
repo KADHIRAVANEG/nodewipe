@@ -137,7 +137,7 @@ jobs:
           # on newer toolchains. Skipping strip only affects binary size,
           # not functionality.
           NO_STRIP: true
-        run: npm run build -- --locked
+        run: npm run build -- -- --locked
 
       - name: Attest GUI provenance
         uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
