@@ -46,6 +46,11 @@ jobs:
         run: cargo check --workspace --all-targets --locked
       - name: Clippy check
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Native cleanup regressions
+        timeout-minutes: 15
+        run: |
+          cargo test -p nodewipe-core --locked --test integration_tests test_dedupe_dry_run_and_execution
+          cargo test -p nodewipe-core --locked --test stress_tests test_stress_deeply_nested_unicode_and_hostile_characters
       - name: Run tests
         timeout-minutes: 25
         run: cargo test --workspace --locked
