@@ -1,31 +1,37 @@
-# Publishing nodewipe to the AUR
+# Publishing nodewipe to AUR
 
-This publishes `nodewipe-bin` — installs the prebuilt release binary
-directly, no Rust toolchain needed on the installer's machine.
+The AUR package is named `nodewipe`. It installs the prebuilt Linux x86_64
+binary. Version 1.0.1-1 was pushed in commit `5775099`.
 
-## One-time setup
+## Install or update
 
-1. Create an account at https://aur.archlinux.org/register/
-2. Add an SSH public key to your AUR account
-3. Install packaging tools: sudo pacman -S --needed base-devel pacman-contrib git
+```bash
+yay -S nodewipe
+```
 
-## Fill in the real checksum
+## Maintain the package
 
-cd packaging/aur
-updpkgsums
+Use the existing AUR checkout, or clone it once:
 
-## Test locally before publishing
+```bash
+git clone ssh://aur@aur.archlinux.org/nodewipe.git
+cd nodewipe
+```
 
-makepkg -si
+For each release, update `pkgver` and use the binary hash from that release's
+`SHA256SUMS`. Verified manifests are also included in
+`nodewipe-packaging.tar.gz` on the GitHub release.
 
-## Generate AUR metadata
-
+```bash
 makepkg --printsrcinfo > .SRCINFO
-
-## Publish
-
-git init
-git remote add origin ssh://aur@aur.archlinux.org/nodewipe-bin.git
+makepkg --verifysource
+makepkg
+git diff --check
 git add PKGBUILD .SRCINFO
-git commit -m "Initial import: nodewipe-bin 0.3.0"
-git push -u origin master
+git commit -m "Update nodewipe to v1.0.1"
+git push
+```
+
+For the existing checkout under this repository, its configured AUR remote may
+be named `nodewipe`. Use `git push nodewipe master` in that case.
+The SSH key must be registered with AUR and unlocked when pushing.

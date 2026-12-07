@@ -1,32 +1,31 @@
-# Windows Package Manager (winget) Manifest for nodewipe
+# Winget package for nodewipe
 
-Official Winget manifest for [nodewipe](https://github.com/KADHIRAVANEG/nodewipe).
+The v1.0.1 manifest is prepared in the
+[release packaging archive](https://github.com/KADHIRAVANEG/nodewipe/releases/download/v1.0.1/nodewipe-packaging.tar.gz).
+Submission to microsoft/winget-pkgs remains pending. The manifest checked into
+this directory still describes v1.0.0.
 
-## Submission to microsoft/winget-pkgs
+## Prepare a submission
 
-The official repository for public winget packages is [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
+Download and extract the release packaging archive. Use its
+`packaging/winget/KADHIRAVANEG.nodewipe.yaml`, which contains the v1.0.1 asset
+URL and verified SHA256.
 
-### Automatic Submission via wingetcreate
-On Windows, you can validate and submit directly using Microsoft's official `wingetcreate` CLI tool:
+Validate the extracted manifest on Windows:
 
 ```powershell
-# Install wingetcreate
-winget install Microsoft.WingetCreate
-
-# Submit new version to microsoft/winget-pkgs
-wingetcreate submit https://github.com/KADHIRAVANEG/nodewipe/releases/download/v1.0.0/nodewipe-windows-x86_64.exe
+winget validate --manifest packaging/winget/KADHIRAVANEG.nodewipe.yaml
 ```
 
-### Local Testing
-To test the manifest locally without submitting:
+Submit using the current contribution process in
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs/blob/master/CONTRIBUTING.md).
+Confirm the accepted registry version before announcing Winget availability.
+
+## User installation
+
 ```powershell
-winget install --manifest packaging/winget/KADHIRAVANEG.nodewipe.yaml
+winget install --id KADHIRAVANEG.nodewipe --exact
 ```
 
-## User Installation
-Once merged into `microsoft/winget-pkgs`, users can install with:
-```powershell
-winget install nodewipe
-# or:
-winget install KADHIRAVANEG.nodewipe
-```
+This installs the version accepted by the Winget registry. For v1.0.1 now,
+use the GitHub release downloads or the published Scoop bucket.

@@ -132,7 +132,7 @@ scoop bucket add nodewipe https://github.com/KADHIRAVANEG/scoop-nodewipe
 scoop install nodewipe
 
 # Or install directly from the manifest URL:
-scoop install https://raw.githubusercontent.com/KADHIRAVANEG/nodewipe/main/packaging/scoop/nodewipe.json
+scoop install https://raw.githubusercontent.com/KADHIRAVANEG/scoop-nodewipe/main/bucket/nodewipe.json
 ```
 
 ### 5. Universal Shell Installer

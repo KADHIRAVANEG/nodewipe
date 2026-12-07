@@ -1,6 +1,6 @@
 # nodewipe-action
 
-Official GitHub Action for [nodewipe](https://github.com/KADHIRAVANEG/nodewipe) — fast CI/CD runner disk space recovery and artifact cache pruning across 13+ ecosystems.
+Official GitHub Action for [nodewipe](https://github.com/KADHIRAVANEG/nodewipe) — fast CI/CD runner disk space recovery and artifact cache pruning across 25+ ecosystems.
 
 GitHub Actions runners (especially standard 14GB Ubuntu runners) frequently exhaust available storage during heavy workflows (Docker builds, monorepos, Rust targets, Android SDK caches). `nodewipe-action` reclaims storage before, between, or after pipeline steps.
 
@@ -8,8 +8,9 @@ GitHub Actions runners (especially standard 14GB Ubuntu runners) frequently exha
 
 ```yaml
 - name: Reclaim CI Runner Disk Space
-  uses: KADHIRAVANEG/nodewipe/.github/actions/nodewipe@main
+  uses: KADHIRAVANEG/nodewipe/.github/actions/nodewipe@v1.0.1
   with:
+    version: 'v1.0.1'
     path: '.'
     mode: 'delete'
     older-than: '24h'
@@ -21,11 +22,12 @@ GitHub Actions runners (especially standard 14GB Ubuntu runners) frequently exha
 steps:
   - uses: actions/checkout@v4
 
-  # Wipe old host caches before Docker builds
+  # Clean detected artifacts in the checked-out workspace
   - name: Free Disk Space
-    uses: KADHIRAVANEG/nodewipe/.github/actions/nodewipe@main
+    uses: KADHIRAVANEG/nodewipe/.github/actions/nodewipe@v1.0.1
     with:
-      path: '~'
+      version: 'v1.0.1'
+      path: '.'
       mode: 'delete'
 
   - name: Build Docker Image
@@ -36,8 +38,9 @@ steps:
 
 ```yaml
 - name: Analyze Artifact Disk Waste
-  uses: KADHIRAVANEG/nodewipe-action@v1
+  uses: KADHIRAVANEG/nodewipe/.github/actions/nodewipe@v1.0.1
   with:
+    version: 'v1.0.1'
     path: '.'
     mode: 'dry-run'
 ```
@@ -46,9 +49,12 @@ steps:
 
 | Input | Description | Default |
 | :--- | :--- | :--- |
-| `version` | Version of nodewipe to install (`v0.9.0` or `latest`) | `v0.9.0` |
+| `version` | Version of nodewipe to install (`v1.0.1` or `latest`) | `v1.0.0` |
 | `path` | Path to directory to scan and clean | `.` |
 | `mode` | Operation mode: `delete`, `dry-run`, or `dedupe` | `delete` |
 | `older-than` | Filter artifacts older than duration (e.g. `24h`, `7d`) | `""` |
 | `exclude-types`| Comma-separated artifact types to skip | `""` |
 | `summary` | Output Markdown summary to GitHub Actions job summary | `true` |
+
+The action at tag v1.0.1 defaults to downloading binary v1.0.0. Set
+`version: v1.0.1` explicitly as shown above to select the current release.

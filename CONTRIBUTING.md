@@ -15,8 +15,8 @@ Thank you for your interest in contributing to **nodewipe**!
   ```
 3. **Make your changes and ensure the code** builds and tests pass:
   ```bash
-  cargo test
-  cargo build --release
+  cargo test --workspace --locked
+  cargo build --release --workspace --locked
   ```
 4. **Commit your changes** using Conventional Commits:
   ```bash
@@ -30,13 +30,13 @@ Thank you for your interest in contributing to **nodewipe**!
 - Core + CLI: Rust (latest stable)
 - GUI: Rust + Node.js + Tauri prerequisites
 - Format code: `cargo fmt --all`
-- Lint code: `cargo clippy --workspace --all-targets -- -D warnings`
-- Run test suite: `cargo test --workspace`
+- Lint code: `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- Run test suite: `cargo test --workspace --locked`
 
 ## Pull Request Guidelines
 
 - Keep PRs focused on a single change
 - Add tests for new features and bug fixes
-- Run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` before submitting
+- Run `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` before submitting
 - Update documentation when necessary
 - Ensure the code follows Rust idioms
