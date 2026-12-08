@@ -21,7 +21,7 @@
   [![npm downloads](https://img.shields.io/npm/dt/@joker53/nodewipe?style=for-the-badge&color=22c55e&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
   [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.1-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
   [![Scoop](https://img.shields.io/badge/Scoop-v1.0.1-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
-  [![Winget](https://img.shields.io/badge/Winget-v1.0.0-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/microsoft/winget-pkgs/pull/486270)
+  [![Winget](https://img.shields.io/badge/Winget-submission_pending-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/KADHIRAVANEG/nodewipe/tree/main/packaging/winget)
   [![AUR](https://img.shields.io/aur/version/nodewipe?style=for-the-badge&color=1793d1&logo=arch-linux&logoColor=white&label=AUR)](https://aur.archlinux.org/packages/nodewipe)
   [![npm](https://img.shields.io/npm/v/@joker53/nodewipe?style=for-the-badge&color=cb3837&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
   [![License](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
@@ -122,7 +122,7 @@ yay -S nodewipe
 ```
 
 ### 4. Windows (Winget & Scoop)
-Install via [Microsoft Winget](https://github.com/microsoft/winget-pkgs/pull/486270):
+Install via [Microsoft Winget](https://github.com/KADHIRAVANEG/nodewipe/tree/main/packaging/winget):
 ```powershell
 winget install nodewipe
 ```
