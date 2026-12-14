@@ -38,7 +38,8 @@ pub fn run(json: bool, days: u64) -> Result<ExitCode> {
         let by_eco = stats_by_ecosystem(&entries);
         let daily = daily_totals(&entries);
         let out = serde_json::json!({
-            "total_freed_bytes": entries.iter().map(|e| e.size_bytes).sum::<u64>(),
+            "entries_without_estimate": entries.iter().filter(|e| e.freed_bytes.is_none()).count(),
+        "total_freed_bytes": entries.iter().filter_map(|e| e.freed_bytes).sum::<u64>(),
             "total_deletions": entries.len(),
             "by_ecosystem": by_eco,
             "daily": daily,
@@ -67,11 +68,15 @@ pub fn run(json: bool, days: u64) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let total_bytes: u64 = entries.iter().map(|e| e.size_bytes).sum();
+    let total_bytes: u64 = entries.iter().filter_map(|e| e.freed_bytes).sum();
     let total_count = entries.len();
+    let unknown = entries.iter().filter(|e| e.freed_bytes.is_none()).count();
+    if unknown > 0 {
+        println!(" {unknown} historical deletions have only artifact size recorded.");
+    }
 
     println!(
-        " Total freed:  {}   across {} deletion{}\n",
+        " Estimated freed:  {}   across {} deletion{}\n",
         human_size(total_bytes),
         total_count,
         if total_count == 1 { "" } else { "s" },

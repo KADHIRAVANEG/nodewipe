@@ -462,6 +462,7 @@ fn test_history_stats_and_formatting() {
             path: "/path/to/target".into(),
             kind: "rust_target".into(),
             size_bytes: 500,
+            freed_bytes: Some(500),
             mode: "trash".into(),
         },
         HistoryEntry {
@@ -470,6 +471,7 @@ fn test_history_stats_and_formatting() {
             path: "/path/to/venv".into(),
             kind: "venv".into(),
             size_bytes: 200,
+            freed_bytes: Some(200),
             mode: "archive".into(),
         },
         HistoryEntry {
@@ -478,6 +480,7 @@ fn test_history_stats_and_formatting() {
             path: "/path/to/target2".into(),
             kind: "rust_target".into(),
             size_bytes: 300,
+            freed_bytes: Some(300),
             mode: "permanent".into(),
         },
     ];
@@ -529,6 +532,7 @@ fn test_history_corruption_self_healing_and_recovery() {
         path: "/path/to/recovered".into(),
         kind: "node_modules".into(),
         size_bytes: 1024,
+        freed_bytes: Some(1024),
         mode: "trash".into(),
     };
     append_to_path(&history_file, new_entry).unwrap();
@@ -559,6 +563,7 @@ fn test_concurrent_history_appends_lossless() {
                 path: format!("/path/to/project_{i}"),
                 kind: "node_modules".into(),
                 size_bytes: 1000 + i as u64,
+                freed_bytes: Some(1000 + i as u64),
                 mode: "trash".into(),
             };
             append_to_path(&path_clone, entry).expect("concurrent append must succeed");

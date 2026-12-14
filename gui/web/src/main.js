@@ -664,9 +664,9 @@ async function loadStats() {
     const kpiGrid = document.getElementById("kpi-grid");
     kpiGrid.innerHTML = `
       <div class="kpi-card">
-        <div class="kpi-label">Total Reclaimed</div>
+        <div class="kpi-label">Estimated Reclaimed</div>
         <div class="kpi-value">${escapeHtml(humanSize(data.total_freed_bytes))}</div>
-        <div class="kpi-sub">Cumulative lifetime savings</div>
+        <div class="kpi-sub">${data.entries_without_estimate ? `${Number(data.entries_without_estimate)} older deletions have no estimate` : "Cumulative lifetime savings"}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Cleanup Actions</div>
@@ -709,7 +709,7 @@ async function loadStats() {
         <td>${escapeHtml(rec.date)}</td>
         <td>${escapeHtml(KIND_LABELS[rec.kind] || rec.kind)}</td>
         <td><span class="badge badge-unknown">${escapeHtml(rec.mode)}</span></td>
-        <td>${humanSize(rec.size_bytes)}</td>
+        <td>${rec.freed_bytes == null ? "Unknown" : humanSize(rec.freed_bytes)}</td>
         <td class="path-cell" title="${escapeHtml(rec.path)}">${escapeHtml(truncatePath(rec.path, 52))}</td>
       `;
       recentBody.appendChild(tr);

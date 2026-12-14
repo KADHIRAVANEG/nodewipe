@@ -26,6 +26,8 @@ pub struct DeleteResult {
     pub path: PathBuf,
     pub mode: DeleteMode,
     pub archive_path: Option<PathBuf>,
+    pub size_bytes: u64,
+    /// Estimated bytes reclaimed after accounting for retained data.
     pub freed_bytes: u64,
 }
 
@@ -84,12 +86,12 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
     let meta = validate_delete(path, mode)?;
     let is_symlink = meta.file_type().is_symlink();
 
-    let archive_path = match mode {
+    let (archive_path, freed_bytes) = match mode {
         DeleteMode::Trash => {
             revalidate_delete_identity(path, mode, &meta)?;
             trash::delete(path)
                 .with_context(|| format!("failed to move {} to trash", path.display()))?;
-            None
+            (None, 0)
         }
         DeleteMode::Archive => {
             if is_symlink {
@@ -133,12 +135,13 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
                 std::fs::remove_dir_all(path).with_context(|| {
                     format!("failed to remove {} after snapshotting", path.display())
                 })?;
-                Some(snapshot_path)
+                (Some(snapshot_path), 0)
             } else {
                 let archive = tempfile::Builder::new()
                     .prefix(".nodewipe_archive_stage-")
                     .tempfile_in(parent)?;
                 create_archive(path, archive.reopen()?)?;
+                let retained = crate::scanner::file_size(&archive.as_file().metadata()?);
                 let archive_path = parent.join(format!(
                     "{prefix}{}.tar.gz",
                     archive
@@ -154,7 +157,7 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
                 std::fs::remove_dir_all(path).with_context(|| {
                     format!("failed to remove {} after archiving", path.display())
                 })?;
-                Some(archive_path)
+                (Some(archive_path), size_bytes.saturating_sub(retained))
             }
         }
         DeleteMode::Permanent => {
@@ -180,7 +183,7 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
                 std::fs::remove_dir_all(path)
                     .with_context(|| format!("failed to remove {}", path.display()))?;
             }
-            None
+            (None, if is_symlink { 0 } else { size_bytes })
         }
     };
 
@@ -188,7 +191,8 @@ pub fn delete(path: &Path, mode: DeleteMode, size_bytes: u64) -> Result<DeleteRe
         path: path.to_path_buf(),
         mode,
         archive_path,
-        freed_bytes: size_bytes,
+        size_bytes,
+        freed_bytes,
     })
 }
 

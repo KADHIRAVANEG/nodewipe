@@ -26,7 +26,8 @@ function runCleanup(env = process.env, spawn = spawnSync) {
       // Calling delete for each scanned artifact keeps project roots out of deletion arguments.
       if (env.MODE === "dry-run") {
         const result = spawn("nodewipe", ["delete", "--dry-run", "--", entry.path], { encoding: "utf8" });
-        if (result.error || result.status !== 0) throw result.error || new Error(result.stderr);
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error([result.stdout, result.stderr].filter(Boolean).join("\n") || `nodewipe exited with ${result.status}`);
         process.stdout.write(result.stdout);
       } else {
         const deleted = invoke(["delete", "--json", "--yes", "--", entry.path]);

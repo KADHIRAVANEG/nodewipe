@@ -197,7 +197,10 @@ pub fn apply_cleanup_plan(
 
         if dry_run {
             applied_count += 1;
-            freed_bytes += item.size_bytes;
+            // Archive savings depend on the backup created during execution.
+            if mode == DeleteMode::Permanent {
+                freed_bytes += item.size_bytes;
+            }
         } else {
             match delete(&item.path, mode, item.size_bytes) {
                 Ok(res) => {

@@ -172,3 +172,12 @@ test("release preparation preserves the singleton locale in the generated WinGet
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("action reports the pinned path when a dry-run preview fails", () => {
+  const artifact = "/project/node_modules";
+  assert.throws(() => runCleanup({ MODE: "dry-run" }, (_, args) =>
+    args[0] === "scan"
+      ? { status: 0, stdout: JSON.stringify({ entries: [{ path: artifact }] }) }
+      : { status: 1, stdout: "skipped /project/node_modules: pinned project", stderr: "" }
+  ), /skipped \/project\/node_modules: pinned project/);
+});
