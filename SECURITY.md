@@ -28,7 +28,7 @@ advisories RUSTSEC-2026-0486 and RUSTSEC-2026-0386.
 
 The following exceptions require review whenever dependency features or toolchains change.
 
-The unreleased December 14, 2026 update raises the minimum and locked
+The v1.0.2 release raises the minimum and locked
 `serde_json` version to `1.0.157`, addressing
 [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)
 and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html).
