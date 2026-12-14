@@ -577,3 +577,7 @@ or release execution.
 The three broad verification items above retain their unchecked state for the
 remaining packaged installation and container coverage. The December 3 record
 describes historical results. Release publication and native CI have since passed.
+
+### Cleanup accounting verification — December 14, 2026
+
+All nine checks passed for the cleanup accounting changes. The packaged CLI scanned a fixture, previewed and archived it, restored it, and verified its contents on Linux x64 and ARM64, Intel and Apple Silicon macOS, and Windows x64. The Linux checks also verified trash accounting and history entries written before reclaimed-byte estimates were recorded. [Merged PR #121](https://github.com/KADHIRAVANEG/nodewipe/pull/121) · [Native CI results](https://github.com/KADHIRAVANEG/nodewipe/actions/runs/49302515128)

@@ -57,4 +57,10 @@ steps:
 | `summary` | Output Markdown summary to GitHub Actions job summary | `true` |
 
 The action at tag v1.0.1 defaults to downloading binary v1.0.0. Set
-`version: v1.0.1` explicitly as shown above to select the current release.
+`version: v1.0.1` explicitly as shown above to select that release.
+
+## Reading cleanup results
+
+The `reclaimed-bytes` step output covers the current invocation. A dry run returns zero on success. On current `main`, a rejected preview fails the step and includes the skipped path and the CLI’s reason in the log. For example, a pinned artifact is identified by path so you can tell which selection blocked the preview.
+
+In delete mode, the Action sums the installed CLI’s `freed_bytes` estimates. The accounting changes on `main` require a CLI built with those changes. The pinned v1.0.1 examples above use the older accounting behavior.
