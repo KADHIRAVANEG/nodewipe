@@ -716,20 +716,21 @@ pub fn dir_size(path: &Path) -> u64 {
         .into_iter()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
-        .map(|e| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                e.metadata()
-                    .map(|m| m.blocks().saturating_mul(512))
-                    .unwrap_or(0)
-            }
-            #[cfg(not(unix))]
-            {
-                e.metadata().map(|m| m.len()).unwrap_or(0)
-            }
-        })
+        .filter_map(|e| e.metadata().ok())
+        .map(|meta| file_size(&meta))
         .sum()
+}
+
+pub(crate) fn file_size(meta: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.blocks().saturating_mul(512)
+    }
+    #[cfg(not(unix))]
+    {
+        meta.len()
+    }
 }
 
 /// Looks at the parent directory of `node_modules` for lockfiles to infer

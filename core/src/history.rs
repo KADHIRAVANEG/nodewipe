@@ -23,8 +23,10 @@ pub struct HistoryEntry {
     pub path: String,
     /// ArtifactKind slug, e.g. "rust_target", "node_modules".
     pub kind: String,
-    /// Bytes freed by this deletion.
+    /// Original artifact size.
     pub size_bytes: u64,
+    /// Estimated reclaimed bytes. Older records contain only the artifact size.
+    pub freed_bytes: Option<u64>,
     /// Delete mode used: "trash" | "archive" | "permanent".
     pub mode: String,
 }
@@ -202,7 +204,7 @@ pub fn stats_by_ecosystem(entries: &[HistoryEntry]) -> Vec<EcosystemStats> {
             count: 0,
             last_deleted_at: 0,
         });
-        stat.total_bytes += e.size_bytes;
+        stat.total_bytes += e.freed_bytes.unwrap_or_default();
         stat.count += 1;
         if e.deleted_at > stat.last_deleted_at {
             stat.last_deleted_at = e.deleted_at;
@@ -230,7 +232,7 @@ pub fn daily_totals(entries: &[HistoryEntry]) -> Vec<DailyTotal> {
             bytes_freed: 0,
             count: 0,
         });
-        d.bytes_freed += e.size_bytes;
+        d.bytes_freed += e.freed_bytes.unwrap_or_default();
         d.count += 1;
     }
     let mut days: Vec<DailyTotal> = map.into_values().collect();
@@ -259,7 +261,7 @@ pub fn weekly_totals(entries: &[HistoryEntry]) -> Vec<PeriodTotal> {
             bytes_freed: 0,
             count: 0,
         });
-        entry.bytes_freed += e.size_bytes;
+        entry.bytes_freed += e.freed_bytes.unwrap_or_default();
         entry.count += 1;
     }
     let mut weeks: Vec<PeriodTotal> = map.into_values().collect();
@@ -282,7 +284,7 @@ pub fn monthly_totals(entries: &[HistoryEntry]) -> Vec<PeriodTotal> {
             bytes_freed: 0,
             count: 0,
         });
-        entry.bytes_freed += e.size_bytes;
+        entry.bytes_freed += e.freed_bytes.unwrap_or_default();
         entry.count += 1;
     }
     let mut months: Vec<PeriodTotal> = map.into_values().collect();
@@ -336,6 +338,7 @@ mod tests {
                 path: "/a/node_modules".to_string(),
                 kind: "node_modules".to_string(),
                 size_bytes: 1_000_000,
+                freed_bytes: Some(1_000_000),
                 mode: "trash".to_string(),
             },
             HistoryEntry {
@@ -344,6 +347,7 @@ mod tests {
                 path: "/b/target".to_string(),
                 kind: "rust_target".to_string(),
                 size_bytes: 2_000_000,
+                freed_bytes: Some(2_000_000),
                 mode: "trash".to_string(),
             },
             HistoryEntry {
@@ -352,6 +356,7 @@ mod tests {
                 path: "/c/target".to_string(),
                 kind: "rust_target".to_string(),
                 size_bytes: 5_000_000,
+                freed_bytes: Some(5_000_000),
                 mode: "archive".to_string(),
             },
         ];

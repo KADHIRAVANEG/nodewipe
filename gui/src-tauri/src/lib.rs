@@ -197,6 +197,7 @@ fn delete_command(
                     path: path_str.clone(),
                     kind: kind_slug,
                     size_bytes: size,
+                    freed_bytes: Some(res.freed_bytes),
                     mode: format!("{delete_mode:?}").to_lowercase(),
                 });
                 results.push(DeleteOutcome {
@@ -269,7 +270,7 @@ fn stats_command() -> Result<serde_json::Value, String> {
 }
 
 fn build_stats_payload(entries: &[HistoryEntry]) -> serde_json::Value {
-    let total_bytes: u64 = entries.iter().map(|e| e.size_bytes).sum();
+    let total_bytes: u64 = entries.iter().filter_map(|e| e.freed_bytes).sum();
     let total_count = entries.len();
     let by_ecosystem = stats_by_ecosystem(entries);
     let daily = daily_totals(entries);
@@ -277,6 +278,7 @@ fn build_stats_payload(entries: &[HistoryEntry]) -> serde_json::Value {
     let monthly = monthly_totals(entries);
     let recent: Vec<&HistoryEntry> = entries.iter().rev().take(25).collect();
     serde_json::json!({
+        "entries_without_estimate": entries.iter().filter(|e| e.freed_bytes.is_none()).count(),
         "total_freed_bytes": total_bytes,
         "total_deletions": total_count,
         "by_ecosystem": by_ecosystem,
@@ -541,6 +543,7 @@ mod tests {
                 path: "/proj/node_modules".to_string(),
                 kind: "node_modules".to_string(),
                 size_bytes: 1_048_576,
+                freed_bytes: Some(1_048_576),
                 mode: "trash".to_string(),
             },
             HistoryEntry {
@@ -549,6 +552,7 @@ mod tests {
                 path: "/proj/target".to_string(),
                 kind: "rust_target".to_string(),
                 size_bytes: 2_097_152,
+                freed_bytes: Some(2_097_152),
                 mode: "archive".to_string(),
             },
         ];

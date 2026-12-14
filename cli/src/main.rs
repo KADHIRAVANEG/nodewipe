@@ -1741,7 +1741,7 @@ fn cmd_plan(
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 let status_msg = if dry_run {
-                    "[DRY-RUN] Would free"
+                    "[DRY-RUN] Estimated savings before backup creation:"
                 } else {
                     "Freed"
                 };
@@ -3233,6 +3233,7 @@ fn cmd_delete(
                     path: p.display().to_string(),
                     kind: kind_slug,
                     size_bytes: size,
+                    freed_bytes: Some(r.freed_bytes),
                     mode: format!("{mode:?}").to_lowercase(),
                 });
                 results.push(r);

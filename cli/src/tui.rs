@@ -1290,14 +1290,14 @@ impl App {
 
     fn delete_indices(&mut self, indices: &[usize], mode: DeleteMode) {
         if self.dry_run {
-            let simulated_freed: u64 = indices
+            let selected_bytes: u64 = indices
                 .iter()
                 .filter_map(|&idx| self.entries.get(idx))
                 .map(|e| e.size_bytes)
                 .sum();
             self.status = format!(
-                "[DRY-RUN] Would free {} ({} items) via {:?}",
-                human_size(simulated_freed),
+                "[DRY-RUN] Selected {} ({} items) for {:?}",
+                human_size(selected_bytes),
                 indices.len(),
                 mode
             );
@@ -1345,6 +1345,7 @@ impl App {
                             path: entry.path.display().to_string(),
                             kind: kind_slug,
                             size_bytes: entry.size_bytes,
+                            freed_bytes: Some(res.freed_bytes),
                             mode: format!("{mode:?}").to_lowercase(),
                         });
                         freed += res.freed_bytes;
