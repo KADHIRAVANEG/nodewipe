@@ -5,6 +5,14 @@ The v1.0.1 manifest is prepared in the
 Submission to microsoft/winget-pkgs remains pending. The manifest checked into
 this directory still describes v1.0.0.
 
+The v1.0.1 tagged singleton template and its generated release archive omit the
+required `PackageLocale` field. Add `PackageLocale: en-US` and validate the
+corrected manifest before use. The current source template includes this fix.
+
+[WinGet PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270)
+targets v0.9.9 using separate manifests. It does not validate the v1.0.1
+singleton template.
+
 ## Prepare a submission
 
 Download and extract the release packaging archive. Use its

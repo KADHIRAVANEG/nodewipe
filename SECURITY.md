@@ -28,6 +28,12 @@ advisories RUSTSEC-2026-0486 and RUSTSEC-2026-0386.
 
 The following exceptions require review whenever dependency features or toolchains change.
 
+The unreleased December 14, 2026 update raises the minimum and locked
+`serde_json` version to `1.0.157`, addressing
+[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html)
+and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html).
+The published v1.0.1 release predates this dependency fix.
+
 | Advisory | Dependency path and assessment | Follow-up |
 |---|---|---|
 | RUSTSEC-2026-0620 | Locked `curve25519-dalek 4.1.3` belongs to the optional `self_update` signature dependency chain. `cargo tree -p nodewipe -e features` does not activate it. For this version the affected AVX-512 backend requires nightly Rust. CI and release builds use stable Rust. | Keep signatures disabled with the current dependency chain. Before enabling them, upgrade through the upstream dependency chain to a patched version or explicitly select the serial backend. The audit gate ignores only this advisory. |

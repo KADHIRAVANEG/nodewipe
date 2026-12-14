@@ -146,3 +146,29 @@ if (process.platform !== "win32") {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 }
+
+test("release preparation preserves the singleton locale in the generated WinGet manifest", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodewipe-release-manifest-"));
+  try {
+    fs.cpSync(path.resolve("packaging"), path.join(root, "packaging"), { recursive: true });
+    const assets = path.join(root, "assets");
+    fs.mkdirSync(assets);
+    const names = ["nodewipe-linux-x86_64", "nodewipe-linux-aarch64",
+      "nodewipe-macos-x86_64", "nodewipe-macos-aarch64", "nodewipe-windows-x86_64.exe"];
+    for (const name of names) fs.writeFileSync(path.join(assets, name), binary);
+    fs.writeFileSync(path.join(assets, "SHA256SUMS"),
+      names.map(name => `${digest}  ${name}\n`).join(""));
+    const result = spawnSync(process.platform === "win32" ? "python" : "python3",
+      [path.resolve("scripts/prepare_release.py"), "--root", root, "--assets", assets, "--tag", "v1.0.1"],
+      { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = fs.readFileSync(path.join(root, "packaging/winget/KADHIRAVANEG.nodewipe.yaml"), "utf8");
+    assert.match(manifest, /^PackageLocale: en-US$/m);
+    assert.match(manifest, /^PackageVersion: 1\.0\.1$/m);
+    assert.match(manifest, /^ManifestType: singleton$/m);
+    assert.ok(manifest.includes(`InstallerSha256: ${digest}`));
+    assert.ok(manifest.includes("/releases/download/v1.0.1/nodewipe-windows-x86_64.exe"));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
