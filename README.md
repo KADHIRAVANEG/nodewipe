@@ -68,7 +68,7 @@
 * **Interactive TUI with Dry-Run Mode**: Full keyboard navigation, multi-select, and instant dry-run simulation (<kbd>P</kbd>) before touching a single byte.
 * **System Doctor**: `nodewipe doctor ~` analyzes disk-hog distribution across every toolchain and identifies abandoned build outputs.
 * **Monorepo & Workspace Aware**: Automatically groups nested packages and monorepo roots (`pnpm`, `Cargo`, `Turborepo`, `Nx`) with interactive expand/collapse.
-* **Lifetime Savings Dashboard**: Track every byte reclaimed over time (`nodewipe stats`) with a 30-day interactive history chart.
+* **Lifetime Savings Dashboard**: Use `nodewipe stats` to see estimated savings by ecosystem and day.
 * **Native Desktop GUI**: A lightweight, responsive Tauri desktop app wrapping the exact same high-speed Rust engine.
 
 ---
@@ -629,16 +629,16 @@ nodewipe gui
 
 ## Lifetime Stats (`nodewipe stats`)
 
-Every deletion made through the CLI, TUI, or GUI is recorded to `~/.local/share/nodewipe/history.json`. Review your all-time disk savings with:
+Run `nodewipe stats` to see estimated savings for recorded deletions. On Linux, the default history file is `~/.local/share/nodewipe/history.json`.
 
-```bash
-nodewipe stats
-```
+On current `main`, `delete --json` reports the original artifact size in `size_bytes` and estimated savings in `freed_bytes`. Trash and copy-on-write snapshots retain the data and report zero. A compressed archive reports the original size minus the retained archive size, with a minimum of zero. Permanent deletion uses the supplied size estimate and reports zero for symlinks.
+
+`nodewipe stats --json` sums the available estimates in `total_freed_bytes`. Older records that contain only the original size count toward `total_deletions`. The `entries_without_estimate` field tells you how many such records were excluded from the savings total.
 
 ```text
   nodewipe stats — lifetime savings
 
- Total freed:  23.7 GB across 63 deletions
+ Estimated freed:  23.7 GB across 63 deletions
 
  By ecosystem:
  ────────────────────────────────────────────────────────
