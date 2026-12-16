@@ -85,3 +85,14 @@ nodewipe types                  # list all supported artifact types
 ```
 
 Full documentation: https://github.com/KADHIRAVANEG/nodewipe
+
+### npm binary installation
+
+If npm reports that the postinstall script was blocked, allow the package's binary download for this installation.
+
+```bash
+npm install -g @joker53/nodewipe --allow-scripts=@joker53/nodewipe
+nodewipe --version
+```
+
+The installer downloads the binary matching the npm package version and verifies its published checksum.

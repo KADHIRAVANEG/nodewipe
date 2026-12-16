@@ -858,3 +858,14 @@ Contributions, issues, and feature requests are welcome!
 
 This project is licensed under the [MIT License](LICENSE).
 Developed and maintained by [**KADHIRAVANEG**](https://github.com/KADHIRAVANEG).
+
+### npm binary installation
+
+If npm reports that the postinstall script was blocked, allow the package's binary download for this installation.
+
+```bash
+npm install -g @joker53/nodewipe --allow-scripts=@joker53/nodewipe
+nodewipe --version
+```
+
+The installer downloads the binary matching the npm package version and verifies its published checksum.
