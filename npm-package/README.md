@@ -18,9 +18,11 @@ Rust toolchain needed) and runs the interactive scanner.
 
 ## Publication status
 
-As of December 7, 2026, npm serves v1.0.0. Publication of this package at
-v1.0.1 is pending. The v1.0.1 native release is available from
-[GitHub releases](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1).
+The npm package version selects the matching native binary from GitHub releases. Check the published version before installation.
+
+```bash
+npm view @joker53/nodewipe dist-tags.latest
+```
 
 ## What it finds
 
@@ -85,3 +87,14 @@ nodewipe types                  # list all supported artifact types
 ```
 
 Full documentation: https://github.com/KADHIRAVANEG/nodewipe
+
+### npm binary installation
+
+If npm reports that the postinstall script was blocked, allow the package's binary download for this installation.
+
+```bash
+npm install -g @joker53/nodewipe --allow-scripts=@joker53/nodewipe
+nodewipe --version
+```
+
+The installer downloads the binary matching the npm package version and verifies its published checksum.

@@ -10,7 +10,7 @@ const result = spawnSync(binPath, process.argv.slice(2), { stdio: "inherit" });
 
 if (result.error) {
   console.error(`Failed to run nodewipe binary: ${result.error.message}`);
-  console.error("Try reinstalling: npm install -g nodewipe");
+  console.error("Reinstall and allow the binary download: npm install -g @joker53/nodewipe --allow-scripts=@joker53/nodewipe");
   process.exit(1);
 }
 
