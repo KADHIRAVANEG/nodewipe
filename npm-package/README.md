@@ -18,9 +18,11 @@ Rust toolchain needed) and runs the interactive scanner.
 
 ## Publication status
 
-As of December 7, 2026, npm serves v1.0.0. Publication of this package at
-v1.0.1 is pending. The v1.0.1 native release is available from
-[GitHub releases](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1).
+The npm package version selects the matching native binary from GitHub releases. Check the published version before installation.
+
+```bash
+npm view @joker53/nodewipe dist-tags.latest
+```
 
 ## What it finds
 
