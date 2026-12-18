@@ -185,7 +185,7 @@ jobs:
           done
           (cd "$ASSETS" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
           python3 scripts/prepare_release.py --assets "$ASSETS" --tag "$RELEASE_TAG"
-          tar -czf "$ASSETS/nodewipe-packaging.tar.gz" packaging/homebrew/Formula/nodewipe.rb packaging/scoop/nodewipe.json packaging/winget/KADHIRAVANEG.nodewipe.yaml packaging/aur/PKGBUILD packaging/aur/.SRCINFO
+          tar -czf "$ASSETS/nodewipe-packaging.tar.gz" packaging/homebrew/Formula/nodewipe.rb packaging/scoop/nodewipe.json packaging/winget/*.yaml packaging/aur/PKGBUILD packaging/aur/.SRCINFO
           gh release upload "$RELEASE_TAG" "$ASSETS/SHA256SUMS" "$ASSETS/nodewipe-packaging.tar.gz" --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
@@ -200,6 +200,10 @@ jobs:
 
       - name: Update formula and push to homebrew-nodewipe
         run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::Set TAP_UPDATE_TOKEN with write access to the Homebrew and Scoop repositories, or apply the generated release manifests manually."
+            exit 1
+          fi
           VERSION="${RELEASE_TAG#v}"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nodewipe-packaging.tar.gz
           tar -xzf nodewipe-packaging.tar.gz packaging/homebrew/Formula/nodewipe.rb
@@ -217,7 +221,7 @@ jobs:
           fi
 
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.TAP_UPDATE_TOKEN }}
 
   update-scoop:
     name: Update Scoop Tap
@@ -231,8 +235,12 @@ jobs:
 
       - name: Update manifest and push to scoop-nodewipe
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.TAP_UPDATE_TOKEN }}
         run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::Set TAP_UPDATE_TOKEN with write access to the Homebrew and Scoop repositories, or apply the generated release manifests manually."
+            exit 1
+          fi
           VERSION="${RELEASE_TAG#v}"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern nodewipe-packaging.tar.gz
           tar -xzf nodewipe-packaging.tar.gz packaging/scoop/nodewipe.json

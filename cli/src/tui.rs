@@ -1339,7 +1339,7 @@ impl App {
                     Ok(res) => {
                         let ts = now_unix();
                         let kind_slug = entry.kind.slug().to_string();
-                        let _ = history_append(HistoryEntry {
+                        if let Err(error) = history_append(HistoryEntry {
                             deleted_at: ts,
                             date: format_date(ts),
                             path: entry.path.display().to_string(),
@@ -1347,7 +1347,11 @@ impl App {
                             size_bytes: entry.size_bytes,
                             freed_bytes: Some(res.freed_bytes),
                             mode: format!("{mode:?}").to_lowercase(),
-                        });
+                        }) {
+                            eprintln!(
+                                "warning: cleanup succeeded but history could not be saved: {error:#}"
+                            );
+                        }
                         freed += res.freed_bytes;
                         deleted_indices.push(idx);
                     }

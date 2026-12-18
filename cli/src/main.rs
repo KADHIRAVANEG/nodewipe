@@ -941,10 +941,29 @@ fn cmd_reclaim(
 
     println!("\nExecuting cleanup…");
     let mut total_freed: u64 = 0;
+    let mut had_error = false;
     for cand in &plan.candidates {
+        let kind = nodewipe_core::classify_path(&cand.path)
+            .map(|kind| kind.slug().to_string())
+            .unwrap_or_else(|| "unknown".into());
+
         match nodewipe_core::delete(&cand.path, mode, cand.size_bytes) {
             Ok(res) => {
                 total_freed += res.freed_bytes;
+                let ts = now_unix();
+                if let Err(error) = history_append(HistoryEntry {
+                    deleted_at: ts,
+                    date: format_date(ts),
+                    path: cand.path.display().to_string(),
+                    kind,
+                    size_bytes: res.size_bytes,
+                    freed_bytes: Some(res.freed_bytes),
+                    mode: format!("{mode:?}").to_lowercase(),
+                }) {
+                    eprintln!(
+                        "warning: cleanup succeeded but history could not be saved: {error:#}"
+                    );
+                }
                 println!(
                     " {} {} ({})",
                     nodewipe_core::icons::CHECK,
@@ -953,6 +972,7 @@ fn cmd_reclaim(
                 );
             }
             Err(e) => {
+                had_error = true;
                 eprintln!(
                     " {} Failed to delete {}: {e}",
                     nodewipe_core::icons::WARN,
@@ -963,11 +983,15 @@ fn cmd_reclaim(
     }
 
     println!(
-        "\n Successfully reclaimed {} of disk space!\n",
+        "\n Estimated reclaimed {} of disk space!\n",
         nodewipe_core::format_bytes(total_freed)
     );
 
-    Ok(ExitCode::SUCCESS)
+    Ok(if had_error {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn cmd_preset(
@@ -3227,7 +3251,7 @@ fn cmd_delete(
         match delete(p, mode, size) {
             Ok(r) => {
                 let ts = now_unix();
-                let _ = history_append(HistoryEntry {
+                if let Err(error) = history_append(HistoryEntry {
                     deleted_at: ts,
                     date: format_date(ts),
                     path: p.display().to_string(),
@@ -3235,7 +3259,11 @@ fn cmd_delete(
                     size_bytes: size,
                     freed_bytes: Some(r.freed_bytes),
                     mode: format!("{mode:?}").to_lowercase(),
-                });
+                }) {
+                    eprintln!(
+                        "warning: cleanup succeeded but history could not be saved: {error:#}"
+                    );
+                }
                 results.push(r);
             }
             Err(e) => {

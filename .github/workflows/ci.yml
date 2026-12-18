@@ -54,6 +54,9 @@ jobs:
       - name: Run tests
         timeout-minutes: 25
         run: cargo test --workspace --locked
+      - name: Cleanup history and partial failure regression
+        if: runner.os == 'Linux'
+        run: python3 tests/cleanup_history.py
       - name: Installer and action regression tests
         run: node --test tests/distribution.test.js tests/gui_confirmation.test.js
       - name: Install locked GUI dependencies

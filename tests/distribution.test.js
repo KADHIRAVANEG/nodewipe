@@ -147,7 +147,7 @@ if (process.platform !== "win32") {
   });
 }
 
-test("release preparation preserves the singleton locale in the generated WinGet manifest", () => {
+test("release preparation generates version, installer and locale files in the generated WinGet manifest", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nodewipe-release-manifest-"));
   try {
     fs.cpSync(path.resolve("packaging"), path.join(root, "packaging"), { recursive: true });
@@ -163,11 +163,17 @@ test("release preparation preserves the singleton locale in the generated WinGet
       { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     const manifest = fs.readFileSync(path.join(root, "packaging/winget/KADHIRAVANEG.nodewipe.yaml"), "utf8");
-    assert.match(manifest, /^PackageLocale: en-US$/m);
     assert.match(manifest, /^PackageVersion: 1\.0\.1$/m);
-    assert.match(manifest, /^ManifestType: singleton$/m);
-    assert.ok(manifest.includes(`InstallerSha256: ${digest}`));
-    assert.ok(manifest.includes("/releases/download/v1.0.1/nodewipe-windows-x86_64.exe"));
+    assert.match(manifest, /^ManifestType: version$/m);
+    assert.match(manifest, /^DefaultLocale: en-US$/m);
+    const installer = fs.readFileSync(path.join(root, "packaging/winget/KADHIRAVANEG.nodewipe.installer.yaml"), "utf8");
+    const locale = fs.readFileSync(path.join(root, "packaging/winget/KADHIRAVANEG.nodewipe.locale.en-US.yaml"), "utf8");
+    assert.match(installer, /^ManifestType: installer$/m);
+    assert.match(locale, /^ManifestType: defaultLocale$/m);
+    assert.match(locale, /^PackageLocale: en-US$/m);
+    for (const text of [installer, locale]) assert.match(text, /^PackageVersion: 1\.0\.1$/m);
+    assert.ok(installer.includes(`InstallerSha256: ${digest}`));
+    assert.ok(installer.includes("/releases/download/v1.0.1/nodewipe-windows-x86_64.exe"));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

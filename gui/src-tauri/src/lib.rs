@@ -191,7 +191,7 @@ fn delete_command(
         match core_delete(&path, delete_mode, size) {
             Ok(res) => {
                 let ts = now_unix();
-                let _ = history_append(HistoryEntry {
+                if let Err(error) = history_append(HistoryEntry {
                     deleted_at: ts,
                     date: format_date(ts),
                     path: path_str.clone(),
@@ -199,7 +199,11 @@ fn delete_command(
                     size_bytes: size,
                     freed_bytes: Some(res.freed_bytes),
                     mode: format!("{delete_mode:?}").to_lowercase(),
-                });
+                }) {
+                    eprintln!(
+                        "warning: cleanup succeeded but history could not be saved: {error:#}"
+                    );
+                }
                 results.push(DeleteOutcome {
                     path: path_str,
                     freed_bytes: res.freed_bytes,

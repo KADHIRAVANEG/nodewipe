@@ -54,12 +54,15 @@ def prepare_release(root: Path, assets: Path, tag: str) -> None:
     data["architecture"]["64bit"]["hash"] = hashes[ASSETS[4]]
     scoop.write_text(json.dumps(data, indent=4) + "\n")
 
-    winget = root / "packaging/winget/KADHIRAVANEG.nodewipe.yaml"
-    text = winget.read_text()
-    text = re.sub(r"(?m)^PackageVersion: .+$", f"PackageVersion: {version}", text)
-    text = re.sub(r"/releases/download/v[^/]+/", f"/releases/download/{tag}/", text)
-    text = re.sub(r"InstallerSha256: [a-fA-F0-9]+", f"InstallerSha256: {hashes[ASSETS[4]]}", text)
-    winget.write_text(text)
+    for name in ("KADHIRAVANEG.nodewipe.yaml",
+                 "KADHIRAVANEG.nodewipe.installer.yaml",
+                 "KADHIRAVANEG.nodewipe.locale.en-US.yaml"):
+        winget = root / "packaging/winget" / name
+        text = winget.read_text()
+        text = re.sub(r"(?m)^PackageVersion: .+$", f"PackageVersion: {version}", text)
+        text = re.sub(r"/releases/download/v[^/]+/", f"/releases/download/{tag}/", text)
+        text = re.sub(r"InstallerSha256: [a-fA-F0-9]+", f"InstallerSha256: {hashes[ASSETS[4]]}", text)
+        winget.write_text(text)
 
     aur = root / "packaging/aur/PKGBUILD"
     text = re.sub(r"(?m)^pkgver=.+$", f"pkgver={version}", aur.read_text())

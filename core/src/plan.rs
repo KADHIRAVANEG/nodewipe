@@ -202,10 +202,27 @@ pub fn apply_cleanup_plan(
                 freed_bytes += item.size_bytes;
             }
         } else {
+            let kind = crate::classify_path(&item.path)
+                .map(|kind| kind.slug().to_string())
+                .unwrap_or_else(|| item.kind.clone());
             match delete(&item.path, mode, item.size_bytes) {
                 Ok(res) => {
                     applied_count += 1;
                     freed_bytes += res.freed_bytes;
+                    let ts = crate::history::now_unix();
+                    if let Err(error) = crate::history::append(crate::history::HistoryEntry {
+                        deleted_at: ts,
+                        date: crate::history::format_date(ts),
+                        path: item.path.display().to_string(),
+                        kind,
+                        size_bytes: res.size_bytes,
+                        freed_bytes: Some(res.freed_bytes),
+                        mode: format!("{mode:?}").to_lowercase(),
+                    }) {
+                        eprintln!(
+                            "warning: cleanup succeeded but history could not be saved: {error:#}"
+                        );
+                    }
                 }
                 Err(e) => {
                     skipped.push((item.path.clone(), e.to_string()));

@@ -1,5 +1,123 @@
 # nodewipe — Development TODO
 
+## Future work
+
+Updated December 18, 2026. Work is ordered by priority within each section.
+Completion requires the listed verification evidence. The earlier implementation
+and release notes are retained below as historical records.
+
+### P0 — Finish distribution of v1.0.3
+
+- [ ] **Publish and verify npm v1.0.3**
+  - Refresh maintainer authentication and resolve the registry permission error.
+    The public registry still lists v1.0.2 as latest at this review.
+  - Publish the prepared wrapper with its script-approval instructions and scoped
+    recovery command. Confirm the matching GitHub binary and checksum are public.
+  - Verify a fresh installation with
+    `npm install -g @joker53/nodewipe@1.0.3 --allow-scripts=@joker53/nodewipe`.
+  - Done when the registry lists v1.0.3 as latest and the installed command reports
+    `nodewipe 1.0.3`.
+
+- [ ] **Complete the existing WinGet submission**
+  - Continue [PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270),
+    updated to v1.0.3 with version, installer, and en-US locale manifests.
+  - Inspect validation results and resolve actionable errors on that branch.
+  - Done when Microsoft merges the submission and a Windows host can install
+    the accepted version and run `nodewipe --version`.
+
+- [x] Publish the v1.0.3 GitHub release and crates.io packages.
+- [x] Update Homebrew and Scoop to the verified v1.0.3 assets.
+- [x] Push AUR v1.0.3 as commit `5b6ce1a`, confirmed by the maintainer.
+
+### P1 — Make the next release repeatable
+
+- [ ] **Fix authentication for tap updates**
+  - Homebrew and Scoop jobs currently push with the repository-scoped workflow
+    token, which received HTTP 403 from the separate tap repositories.
+  - Implementation now requires `TAP_UPDATE_TOKEN` and reports a missing secret
+    before attempting a push. A maintainer must provision it and verify a release.
+  - Configure credentials scoped to the intended repositories, or create
+    reviewable update PRs through an authorized integration.
+  - Done when both jobs deliver generated manifests through the normal workflow
+    and failures clearly identify which distribution still needs an update.
+
+- [ ] **Generate WinGet manifests in the accepted format**
+  - Replace the release packaging archive's singleton output with the version,
+    installer, and default-locale files used by the corrected submission.
+  - Update `scripts/prepare_release.py`, packaging documentation, archive
+    contents, and the distribution regression checks together.
+  - Implemented three-file generation and archive inclusion. Local regressions
+    verify versions, locale, installer URL, and checksum. All three templates
+    passed Microsoft JSON Schema validation. Native Windows validation
+    remains pending.
+  - Done when generated manifests preserve the verified URL and SHA256 and pass
+    Windows manifest validation.
+
+- [ ] **Document recovery from runner-capacity failures**
+  - The recovery procedure is documented in `CONTRIBUTING.md`.
+  - Record how to retry only failed release jobs and preserve successful assets.
+  - Verify retry behavior when the draft already contains some assets and when
+    publication has completed but a distribution update failed.
+  - Done when a retry completes without duplicate packages or mismatched assets.
+
+### P1 — Keep cleanup reports consistent
+
+- [x] **Record history for reclaim and plan execution**
+  - Review CLI reclaim and core plan execution alongside CLI, TUI, and GUI
+    deletion. The reclaim loop currently calls deletion without appending history.
+  - Record successful operations once, preserving original size, mode, and the
+    available reclaimed-byte estimate. Surface history-write failures.
+  - Done when each supported entry point produces consistent statistics,
+    including partial failures and older history entries.
+
+- [x] **Make partial cleanup failures visible to automation**
+  - Review reclaim's exit status when one or more candidates fail deletion.
+  - Keep successful results available and expose failed paths and reasons.
+  - Done when a mixed-success operation reports its successes and returns the
+    documented failure status to callers.
+
+### P2 — Complete runtime coverage
+
+- [ ] **Exercise packaged GUI installation and uninstallation**
+  - Test Windows, macOS, and Linux packages on disposable native hosts.
+  - Verify launch, scan, confirmation, trash, archive, restore, and uninstall.
+  - Record platform, package version, commands, and observed results.
+
+- [ ] **Verify daemon lifecycle on native hosts**
+  - Exercise start, status, restart, stale process records, and stop on supported
+    platforms. Confirm that stale records cannot stop an unrelated process.
+  - Record the supported behavior and any platform-specific limitations.
+
+- [ ] **Extend live container-engine verification**
+  - Cover Colima and the remaining supported Docker and Podman API versions
+    using disposable, explicitly identified resources.
+  - Verify volume approval, changed object identities, partial failures, and
+    confirmed reclaimed-byte reporting.
+
+- [ ] **Maintain dependency advisory assessments**
+  - Revisit the exceptions and upstream warnings documented in `SECURITY.md`.
+  - Upgrade compatible dependencies and recheck platform-specific feature paths.
+  - Done when each remaining advisory has current evidence and CI enforces the
+    stated exception conditions.
+
+### Implementation evidence — December 18, 2026
+
+Workspace Rust tests, all 23 JavaScript regressions, Rustfmt, and warning-free
+Clippy passed locally. All three WinGet templates passed Microsoft JSON Schema
+validation. A Linux CLI regression verifies that mixed-success reclaim
+returns failure, preserves the rejected artifact, and records one history entry
+per successful reclaim or plan deletion. A plan preview adds no history entry.
+
+npm still serves v1.0.2. WinGet PR #486270 remains open. Native GUI installation,
+daemon lifecycle, live container coverage, tap credential provisioning, and
+Windows manifest validation remain outstanding.
+
+## Historical implementation and verification record
+
+The entries below describe earlier reviews. Open publication and verification
+items in this history are superseded by the current roadmap above.
+
+
 > Derived from exhaustive analysis of all 123 issues in `voidcosmos/npkill` (11 open, 112 closed)
 > and a full architectural review of `nodewipe` as of `v0.9.0`.
 
