@@ -849,3 +849,17 @@ Contributions, issues, and feature requests are welcome!
 
 This project is licensed under the [MIT License](LICENSE).
 Developed and maintained by [**KADHIRAVANEG**](https://github.com/KADHIRAVANEG).
+
+
+### Cleanup output for automation
+
+`nodewipe reclaim 1GB PATH --json` returns a preview with `phase: "preview"`
+and `dry_run: true`. Existing plan fields, including `candidates`, remain at
+the top level. Add `--yes` to execute the selected cleanup and receive
+`phase: "execution"`, `dry_run: false`, `plan`, `results`, `errors`, and
+`freed_bytes`. Adding `--dry-run` always selects preview behavior.
+
+`nodewipe plan apply PLAN --yes --json` reports `skipped` items separately from
+`failed` deletion attempts. Missing or protected artifacts can be skipped.
+Both commands return a nonzero exit status when an attempted deletion fails,
+while retaining successful results in their output. Diagnostics go to stderr.

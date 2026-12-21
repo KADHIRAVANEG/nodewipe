@@ -64,7 +64,9 @@ access to both tap repositories. The repository-scoped workflow token does not g
 access. Generated manifests can also be copied from the verified release packaging
 archive and committed to the relevant tap by an authorized maintainer.
 
-If crates.io accepted one package before a later publication failed, check both
-package versions on the registry before rerunning that job. The current job
-publishes core before CLI and does not skip an already published core version.
-Resolve the remaining publication individually to avoid failing again at core.
+The crates.io job uses `scripts/publish_crates.py` to check each workspace
+package version before publication. It skips versions already present, publishes
+missing packages in core-before-CLI order, and waits for registry visibility.
+Registry errors other than a missing version stop publication. If visibility
+times out, inspect the registry and rerun the failed job once it is reachable.
+A yanked or mismatched version requires maintainer review.

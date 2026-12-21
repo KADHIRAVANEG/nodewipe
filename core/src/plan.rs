@@ -38,6 +38,8 @@ pub struct PlanExecutionReport {
     pub freed_bytes: u64,
     pub formatted_freed: String,
     pub skipped: Vec<(PathBuf, String)>,
+    /// Artifacts whose deletion was attempted and failed.
+    pub failed: Vec<(PathBuf, String)>,
     pub dry_run: bool,
 }
 
@@ -145,6 +147,7 @@ pub fn apply_cleanup_plan(
     let mut applied_count = 0;
     let mut freed_bytes = 0;
     let mut skipped = Vec::new();
+    let mut failed = Vec::new();
 
     let root_canonical = fs::canonicalize(&plan.root).unwrap_or_else(|_| {
         if plan.root.is_relative() {
@@ -225,7 +228,7 @@ pub fn apply_cleanup_plan(
                     }
                 }
                 Err(e) => {
-                    skipped.push((item.path.clone(), e.to_string()));
+                    failed.push((item.path.clone(), format!("{e:#}")));
                 }
             }
         }
@@ -236,6 +239,7 @@ pub fn apply_cleanup_plan(
         freed_bytes,
         formatted_freed: crate::reclaim::format_bytes(freed_bytes),
         skipped,
+        failed,
         dry_run,
     })
 }

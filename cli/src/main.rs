@@ -850,98 +850,110 @@ fn cmd_reclaim(
 
     let plan = nodewipe_core::plan_reclaim(&entries, target_bytes, prefer_local_rebuild, profile);
 
-    if json {
-        println!("{}", serde_json::to_string_pretty(&plan)?);
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    if plan.candidates.is_empty() {
-        println!("No eligible candidate directories found to reclaim space.");
-        if plan.pinned_skipped_count > 0 {
-            println!(
-                " Note: {} pinned project directories ({}) were protected from cleanup.",
-                plan.pinned_skipped_count,
-                nodewipe_core::format_bytes(plan.pinned_skipped_bytes)
-            );
-        }
-        return Ok(ExitCode::SUCCESS);
-    }
-
-    println!(" Proposed Cleanup Plan:");
-    println!(" ────────────────────────────────────────────────────────────────────────────────");
-    println!(" {:<24} {:>10}   {:<10}  Path", "Ecosystem", "Size", "Risk");
-    println!(" ────────────────────────────────────────────────────────────────────────────────");
-
-    for cand in &plan.candidates {
-        let label = format!("{} {}", cand.icon, cand.artifact_label);
-        let risk_tag = match cand.risk_level {
-            RiskLevel::Low => "Low",
-            RiskLevel::Moderate => "Moderate",
-            RiskLevel::Caution => "Caution",
-        };
-        println!(
-            " {:<24} {:>10}   {:<10}  {}",
-            label,
-            cand.formatted_size,
-            risk_tag,
-            cand.path.display()
-        );
-        if let Some(recipe) = &cand.recovery_command {
-            println!(
-                "    {} Rebuild recipe: {}",
-                nodewipe_core::icons::TERMINAL,
-                recipe
-            );
-        }
-    }
-    println!(" ────────────────────────────────────────────────────────────────────────────────");
-    println!(
-        " Total Proposed: {} (Target: {})",
-        plan.formatted_proposed, plan.formatted_target
-    );
-    if !plan.met_target {
-        println!(" Note: Available unpinned candidates fell short of the requested target.");
-    }
-    if plan.pinned_skipped_count > 0 {
-        println!(
-            " {} {} pinned project directories ({}) protected from cleanup.",
-            nodewipe_core::icons::PIN,
-            plan.pinned_skipped_count,
-            nodewipe_core::format_bytes(plan.pinned_skipped_bytes)
-        );
-    }
-    println!();
-
-    if dry_run {
-        println!("Dry-run mode active — no directories were deleted.");
+    if json && (dry_run || !yes) {
+        let mut preview = serde_json::to_value(&plan)?;
+        preview["phase"] = serde_json::json!("preview");
+        preview["dry_run"] = serde_json::json!(true);
+        println!("{}", serde_json::to_string_pretty(&preview)?);
         return Ok(ExitCode::SUCCESS);
     }
 
     let mode = resolve_delete_mode(mode_arg, config);
-    let mode_str = match mode {
-        DeleteMode::Trash => "OS Trash (recoverable)",
-        DeleteMode::Archive => "compressed archive (.tar.gz / .snapshot)",
-        DeleteMode::Permanent => "PERMANENT deletion (unrecoverable)",
-    };
-
-    if !yes {
-        print!(
-            "Reclaim {} by moving proposed directories to {}? [y/N] ",
-            plan.formatted_proposed, mode_str
-        );
-        std::io::stdout().flush()?;
-        let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        let trimmed = input.trim().to_lowercase();
-        if trimmed != "y" && trimmed != "yes" {
-            println!("Operation cancelled.");
+    if !json {
+        if plan.candidates.is_empty() {
+            println!("No eligible candidate directories found to reclaim space.");
+            if plan.pinned_skipped_count > 0 {
+                println!(
+                    " Note: {} pinned project directories ({}) were protected from cleanup.",
+                    plan.pinned_skipped_count,
+                    nodewipe_core::format_bytes(plan.pinned_skipped_bytes)
+                );
+            }
             return Ok(ExitCode::SUCCESS);
         }
-    }
 
-    println!("\nExecuting cleanup…");
+        println!(" Proposed Cleanup Plan:");
+        println!(
+            " ────────────────────────────────────────────────────────────────────────────────"
+        );
+        println!(" {:<24} {:>10}   {:<10}  Path", "Ecosystem", "Size", "Risk");
+        println!(
+            " ────────────────────────────────────────────────────────────────────────────────"
+        );
+
+        for cand in &plan.candidates {
+            let label = format!("{} {}", cand.icon, cand.artifact_label);
+            let risk_tag = match cand.risk_level {
+                RiskLevel::Low => "Low",
+                RiskLevel::Moderate => "Moderate",
+                RiskLevel::Caution => "Caution",
+            };
+            println!(
+                " {:<24} {:>10}   {:<10}  {}",
+                label,
+                cand.formatted_size,
+                risk_tag,
+                cand.path.display()
+            );
+            if let Some(recipe) = &cand.recovery_command {
+                println!(
+                    "    {} Rebuild recipe: {}",
+                    nodewipe_core::icons::TERMINAL,
+                    recipe
+                );
+            }
+        }
+        println!(
+            " ────────────────────────────────────────────────────────────────────────────────"
+        );
+        println!(
+            " Total Proposed: {} (Target: {})",
+            plan.formatted_proposed, plan.formatted_target
+        );
+        if !plan.met_target {
+            println!(" Note: Available unpinned candidates fell short of the requested target.");
+        }
+        if plan.pinned_skipped_count > 0 {
+            println!(
+                " {} {} pinned project directories ({}) protected from cleanup.",
+                nodewipe_core::icons::PIN,
+                plan.pinned_skipped_count,
+                nodewipe_core::format_bytes(plan.pinned_skipped_bytes)
+            );
+        }
+        println!();
+
+        if dry_run {
+            println!("Dry-run mode active — no directories were deleted.");
+            return Ok(ExitCode::SUCCESS);
+        }
+
+        let mode_str = match mode {
+            DeleteMode::Trash => "OS Trash (recoverable)",
+            DeleteMode::Archive => "compressed archive (.tar.gz / .snapshot)",
+            DeleteMode::Permanent => "PERMANENT deletion (unrecoverable)",
+        };
+
+        if !yes {
+            print!(
+                "Reclaim {} by moving proposed directories to {}? [y/N] ",
+                plan.formatted_proposed, mode_str
+            );
+            std::io::stdout().flush()?;
+            let mut input = String::new();
+            std::io::stdin().read_line(&mut input)?;
+            let trimmed = input.trim().to_lowercase();
+            if trimmed != "y" && trimmed != "yes" {
+                println!("Operation cancelled.");
+                return Ok(ExitCode::SUCCESS);
+            }
+        }
+
+        println!("\nExecuting cleanup…");
+    }
     let mut total_freed: u64 = 0;
-    let mut had_error = false;
+    let mut results = Vec::new();
+    let mut errors = Vec::new();
     for cand in &plan.candidates {
         let kind = nodewipe_core::classify_path(&cand.path)
             .map(|kind| kind.slug().to_string())
@@ -964,15 +976,18 @@ fn cmd_reclaim(
                         "warning: cleanup succeeded but history could not be saved: {error:#}"
                     );
                 }
-                println!(
-                    " {} {} ({})",
-                    nodewipe_core::icons::CHECK,
-                    cand.path.display(),
-                    cand.formatted_size
-                );
+                if !json {
+                    println!(
+                        " {} {} ({})",
+                        nodewipe_core::icons::CHECK,
+                        cand.path.display(),
+                        cand.formatted_size
+                    );
+                }
+                results.push(res);
             }
             Err(e) => {
-                had_error = true;
+                errors.push(serde_json::json!({"path": cand.path, "error": format!("{e:#}")}));
                 eprintln!(
                     " {} Failed to delete {}: {e}",
                     nodewipe_core::icons::WARN,
@@ -982,12 +997,26 @@ fn cmd_reclaim(
         }
     }
 
-    println!(
-        "\n Estimated reclaimed {} of disk space!\n",
-        nodewipe_core::format_bytes(total_freed)
-    );
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "phase": "execution",
+                "dry_run": false,
+                "plan": plan,
+                "results": results,
+                "errors": errors,
+                "freed_bytes": total_freed,
+            }))?
+        );
+    } else {
+        println!(
+            "\n Estimated reclaimed {} of disk space!\n",
+            nodewipe_core::format_bytes(total_freed)
+        );
+    }
 
-    Ok(if had_error {
+    Ok(if !errors.is_empty() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -1783,9 +1812,16 @@ fn cmd_plan(
                         println!("   • {} ({reason})", path.display());
                     }
                 }
+                for (path, reason) in &report.failed {
+                    eprintln!(" Failed {}: {reason}", path.display());
+                }
                 println!();
             }
-            Ok(ExitCode::SUCCESS)
+            Ok(if report.failed.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
     }
 }

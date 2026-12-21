@@ -57,6 +57,8 @@ jobs:
       - name: Cleanup history and partial failure regression
         if: runner.os == 'Linux'
         run: python3 tests/cleanup_history.py
+      - name: Crates.io publication regressions
+        run: python tests/test_publish_crates.py
       - name: Installer and action regression tests
         run: node --test tests/distribution.test.js tests/gui_confirmation.test.js
       - name: Install locked GUI dependencies

@@ -869,3 +869,17 @@ nodewipe --version
 ```
 
 The installer downloads the binary matching the npm package version and verifies its published checksum.
+
+
+### Cleanup output for automation
+
+`nodewipe reclaim 1GB PATH --json` returns a preview with `phase: "preview"`
+and `dry_run: true`. Existing plan fields, including `candidates`, remain at
+the top level. Add `--yes` to execute the selected cleanup and receive
+`phase: "execution"`, `dry_run: false`, `plan`, `results`, `errors`, and
+`freed_bytes`. Adding `--dry-run` always selects preview behavior.
+
+`nodewipe plan apply PLAN --yes --json` reports `skipped` items separately from
+`failed` deletion attempts. Missing or protected artifacts can be skipped.
+Both commands return a nonzero exit status when an attempted deletion fails,
+while retaining successful results in their output. Diagnostics go to stderr.

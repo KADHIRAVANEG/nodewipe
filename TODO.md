@@ -2,15 +2,15 @@
 
 ## Future work
 
-Updated December 18, 2026. Work is ordered by priority within each section.
+Updated December 21, 2026. Work is ordered by priority within each section.
 Completion requires the listed verification evidence. The earlier implementation
 and release notes are retained below as historical records.
 
 ### P0 — Finish distribution of v1.0.3
 
 - [ ] **Publish and verify npm v1.0.3**
-  - Refresh maintainer authentication and resolve the registry permission error.
-    The public registry still lists v1.0.2 as latest at this review.
+  - npm publication is complete. The public registry lists v1.0.3 as latest
+    as of December 21. Fresh installation verification remains pending.
   - Publish the prepared wrapper with its script-approval instructions and scoped
     recovery command. Confirm the matching GitHub binary and checksum are public.
   - Verify a fresh installation with
@@ -60,6 +60,27 @@ and release notes are retained below as historical records.
     publication has completed but a distribution update failed.
   - Done when a retry completes without duplicate packages or mismatched assets.
 
+### P1 — Automation and release retries
+
+- [x] **Separate reclaim JSON previews and execution**
+  - Without `--yes`, JSON output remains a preview with the existing plan fields.
+  - With `--yes`, execute cleanup and report successes, errors, and estimated
+    reclaimed bytes. `--dry-run` takes precedence over execution.
+  - Linux CLI regressions cover preview, dry run with approval, execution,
+    partial failure, and empty selections.
+
+- [x] **Return failure for unsuccessful plan deletions**
+  - Add `failed` to the plan report. Keep protected and missing items in `skipped`.
+  - Return a nonzero status when a deletion attempt fails and preserve successful
+    results. Regression checks cover failed attempts and pinned skips.
+
+- [x] **Resume partial crates.io publication**
+  - Check each exact package version before publishing, in dependency order.
+  - Skip existing versions, stop on registry errors, and bound visibility waits.
+  - Mocked regressions cover partial publication, concurrent publication,
+    failed uploads, registry failures, and visibility timeouts.
+  - Workflow integration is implemented. A live release retry remains to verify.
+
 ### P1 — Keep cleanup reports consistent
 
 - [x] **Record history for reclaim and plan execution**
@@ -99,6 +120,17 @@ and release notes are retained below as historical records.
   - Upgrade compatible dependencies and recheck platform-specific feature paths.
   - Done when each remaining advisory has current evidence and CI enforces the
     stated exception conditions.
+
+### Automation verification — December 21, 2026
+
+All 192 Rust tests and 23 JavaScript regressions passed locally. Seven isolated
+publication tests passed without publishing any packages. Linux CLI regressions
+verified JSON preview compatibility, approved execution, empty selections,
+mixed-success reclaim and plan execution, and successful protected skips.
+Rustfmt, warning-free workspace Clippy, and `git diff --check` passed.
+
+The updated crates.io workflow has not executed a live release retry. Native
+Windows and macOS runtime checks for these changes remain for hosted CI.
 
 ### Implementation evidence — December 18, 2026
 
