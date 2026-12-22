@@ -6,29 +6,37 @@ Updated December 22, 2026. Work is ordered by priority within each section.
 Completion requires the listed verification evidence. The earlier implementation
 and release notes are retained below as historical records.
 
-### P0 — Finish distribution of v1.0.3
+### P0 — Finish distribution of v1.0.4
 
-- [x] **Publish and verify npm v1.0.3**
-  - npm publication is complete. The public registry lists v1.0.3 as latest
-    as of December 21. Fresh Linux installation and isolated-prefix uninstall
-    passed on December 21; the installed binary reported v1.0.3.
-  - Publish the prepared wrapper with its script-approval instructions and scoped
-    recovery command. Confirm the matching GitHub binary and checksum are public.
-  - Verify a fresh installation with
-    `npm install -g @joker53/nodewipe@1.0.3 --allow-scripts=@joker53/nodewipe`.
-  - Done when the registry lists v1.0.3 as latest and the installed command reports
-    `nodewipe 1.0.3`.
+- [ ] **Verify public npm v1.0.4 availability and installation**
+  - Maintainer reports publication completed. Public recheck on December 22 at 22:02 IST
+    still returns v1.0.3 for latest and HTTP 404 for the exact v1.0.4 version.
+  - Recheck after registry processing. Confirm v1.0.4 is available and tagged latest.
+  - Install into a fresh prefix with script approval and verify
+    `nodewipe --version` reports v1.0.4.
+
+- [ ] **Verify the AUR v1.0.4 push**
+  - Maintainer reports the update completed. Public recheck on December 22 at 22:02 IST
+    still shows `1.0.3-1` in the AUR RPC and `pkgver=1.0.3` in PKGBUILD.
+  - The public master ref remains `5b6ce1a3f72c5a9a7e83f0fd9418b97c46d70b00`.
+  - Confirm the new commit reaches AUR master and the manifest checksum matches
+    the v1.0.4 Linux x64 release binary before marking complete.
 
 - [ ] **Complete the existing WinGet submission**
   - Continue [PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270),
-    updated to v1.0.3 with version, installer, and en-US locale manifests.
-  - Inspect validation results and resolve actionable errors on that branch.
+    updated to v1.0.4 with version, installer, and en-US locale manifests.
+  - The PR remains open as of December 22. Resolve validation errors on that branch.
   - Done when Microsoft merges the submission and a Windows host can install
     the accepted version and run `nodewipe --version`.
 
-- [x] Publish the v1.0.3 GitHub release and crates.io packages.
-- [x] Update Homebrew and Scoop to the verified v1.0.3 assets.
-- [x] Push AUR v1.0.3 as commit `5b6ce1a`, confirmed by the maintainer.
+- [x] Publish the v1.0.4 GitHub release and crates.io packages.
+- [x] Update Homebrew and Scoop to verified v1.0.4 manifests.
+  - Applied manually because `TAP_UPDATE_TOKEN` was unavailable to the workflow.
+- [x] Install the v1.0.4 man page locally and verify its generated version header.
+  - The AUR package generates its manual from the packaged binary.
+
+Previous v1.0.3 npm installation/uninstallation and AUR publication were verified.
+The v1.0.4 public distribution checks above remain pending.
 
 ### P1 — Make the next release repeatable
 
