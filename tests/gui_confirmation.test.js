@@ -12,8 +12,8 @@ function confirmationContext() {
     selectedEntryObjects() { return context.targets; },
     flatEntries: [], groups: [], selected: new Set(),
     render() {}, showToast() {}, humanSize: String,
-    freedTotal: {}, modalBody: {}, modalConfirm: {},
-    modalBackdrop: {classList: {
+    freedTotal: {}, modalBody: {}, modalTitle: {}, modalConfirm: {}, modalCancel: {focus() {}},
+    modalBackdrop: {dataset: {}, classList: {
       add() { context.hidden = true; },
       remove() { context.hidden = false; },
     }},
@@ -40,6 +40,8 @@ test("confirmation preserves the reviewed paths when selection changes", async (
   pending[0].resolve([["reviewed", "Restore through OS trash"]]);
   await preview;
   assert.equal(context.hidden, false);
+  assert.equal(context.modalTitle.textContent, "Move artifacts to trash?");
+  assert.equal(context.modalBackdrop.dataset.mode, "trash");
   assert.match(context.modalBody.textContent, /Restore through OS trash/);
   context.targets[0].path = "/changed/node_modules";
   context.confirm();
@@ -58,6 +60,8 @@ test("out of order preview responses cannot replace a newer confirmation", async
   await older;
   assert.equal(context.modalBody.textContent, "newer");
   assert.equal(context.modalConfirm.textContent, "Archive then delete");
+  assert.equal(context.modalTitle.textContent, "Archive selected artifacts?");
+  assert.equal(context.modalBackdrop.dataset.mode, "archive");
 });
 
 test("cancelled preview cannot reopen confirmation when its request completes", async () => {

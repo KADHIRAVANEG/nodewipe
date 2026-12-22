@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-accent="cobalt">
+<html lang="en" data-theme="light" data-accent="cobalt">
 <head>
   <meta charset="UTF-8" />
   <title>nodewipe</title>
@@ -7,79 +7,68 @@
   <link rel="stylesheet" href="src/styles.css" />
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <svg class="brand-icon" viewBox="0 0 180 180" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <g transform="translate(-38, -24)">
-          <polygon points="120,40 154.64,60 128.66,75 120,70 85.36,90 59.38,75" fill="#18B87A" />
-          <polygon points="59.38,75 85.36,90 85.36,130 59.38,115" fill="#129E68" />
-          <polygon points="95.75,104 121.73,119 121.73,147 95.75,132" fill="#129E68" />
-          <polygon points="59.38,127 120,162 120,188 59.38,153" fill="#15B074" />
-          <polygon points="120,162 180.62,127 180.62,153 120,188" fill="#0E8759" />
-          <polygon points="163.3,57 197.94,77 163.3,97 128.66,77" fill="#1FC786" />
-          <polygon points="128.66,77 163.3,97 163.3,137 128.66,117" fill="#14A86E" />
-          <polygon points="163.3,97 197.94,77 197.94,117 163.3,137" fill="#0E8759" />
-        </g>
-      </svg>
-      <h1>nodewipe</h1>
-      <button id="watcher-pill" class="watcher-pill" title="Click to toggle background filesystem watcher daemon">
-        <span class="watcher-dot"></span>
-        <span id="watcher-label">Watcher: Stopped</span>
-      </button>
-    </div>
-    <div class="header-controls">
-      <div class="root-picker">
-        <input id="search-input" type="text" placeholder="Filter by path..." />
-        <input id="root-input" type="text" placeholder="/home/you" />
-        <button id="scan-btn">Scan</button>
-      </div>
-      <div class="prefs-bar">
-        <select id="theme-select" title="Color theme">
-          <option value="system">Theme: System</option>
-          <option value="dark">Theme: Dark</option>
-          <option value="light">Theme: Light</option>
-        </select>
-        <select id="accent-select" title="Accent palette">
-          <option value="cobalt">Cobalt</option>
-          <option value="emerald">Emerald</option>
-          <option value="amber">Amber</option>
-          <option value="violet">Violet</option>
-        </select>
-        <label class="tray-toggle" title="Keep running in system tray when window is closed">
-          <input type="checkbox" id="tray-minimize-checkbox" checked />
-          <span>Tray</span>
-        </label>
-      </div>
-    </div>
-  </header>
-
-  <!-- Tab bar -->
-  <nav class="tab-bar">
-    <button class="tab-btn active" data-tab="scan">
+  <aside class="sidebar">
+    <div class="brand" aria-label="nodewipe"><img src="favicon.svg" class="brand-icon" alt="" /><span>nodewipe</span></div>
+  <nav class="tab-bar" aria-label="Main navigation">
+    <button class="tab-btn active" data-tab="scan" aria-current="page">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-      Scan
+      Workspace
     </button>
     <button class="tab-btn" data-tab="doctor">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v20M2 12h20"/></svg>
-      Doctor
+      Environment
     </button>
     <button class="tab-btn" data-tab="stats">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
-      Analytics
+      Activity
     </button>
   </nav>
 
+      <button id="restore-btn" class="restore-nav">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        Backups
+      </button>
+    <div class="sidebar-bottom">
+      <button id="watcher-pill" class="watcher-pill" title="Toggle background filesystem watcher">
+        <span class="watcher-dot"></span><span id="watcher-label">Watcher off</span>
+      </button>
+      <details class="prefs-bar">
+        <summary>Preferences</summary>
+        <div class="prefs-content">
+          <label for="theme-select">Appearance</label>
+          <select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+          <label for="accent-select">Accent</label>
+          <select id="accent-select"><option value="cobalt">Cobalt</option><option value="emerald">Emerald</option><option value="amber">Amber</option><option value="violet">Violet</option></select>
+          <label class="tray-toggle"><input type="checkbox" id="tray-minimize-checkbox" checked /><span>Keep in system tray</span></label>
+        </div>
+      </details>
+    </div>
+  </aside>
+  <div class="workspace">
+    <header class="workspace-header">
+      <div class="heading-row"><h1 id="page-title">Workspace</h1><span id="scan-status" role="status">Ready to scan</span></div>
+      <div class="root-picker">
+        <label for="root-input">Folder</label>
+        <input id="root-input" type="text" placeholder="/home/you/projects" spellcheck="false" />
+        <button id="scan-btn">Scan folder</button>
+      </div>
+    </header>
   <!-- ── SCAN TAB ── -->
   <div id="tab-scan" class="tab-panel">
     <div class="toolbar">
-      <div id="summary" class="summary">Enter a folder and click Scan.</div>
-      <div class="view-toggle">
-        <button id="view-flat" class="toggle-btn active">Flat</button>
-        <button id="view-grouped" class="toggle-btn">Grouped</button>
+      <div class="search-field">
+        <input id="search-input" type="search" placeholder="Filter paths…" aria-label="Filter artifact paths" />
+      </div>
+      <details class="type-filter">
+        <summary>Artifact types</summary>
+        <div id="type-chips" class="type-chips"></div>
+      </details>
+      <div class="view-toggle" aria-label="Results layout">
+        <button id="view-flat" class="toggle-btn active">List</button>
+        <button id="view-grouped" class="toggle-btn">Projects</button>
       </div>
     </div>
-
-    <div id="type-chips" class="type-chips"></div>
+    <div class="results-caption"><span id="summary" class="summary" role="status">Choose a folder to see its build artifacts.</span></div>
 
     <main>
       <div id="spinner" class="spinner-overlay hidden">
@@ -90,11 +79,11 @@
       <table id="results">
         <thead>
           <tr>
-            <th class="col-check"><input type="checkbox" id="select-all" /></th>
-            <th class="sortable" data-sort="size">Size <span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="pm">Type <span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="git">Git <span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="path">Path <span class="sort-arrow"></span></th>
+            <th class="col-check"><input type="checkbox" id="select-all" aria-label="Select all visible artifacts" /></th>
+            <th class="sortable" data-sort="path">Artifact <span class="sort-arrow"></span></th>
+            <th class="sortable type-column" data-sort="pm">Type <span class="sort-arrow"></span></th>
+            <th class="sortable git-column" data-sort="git">Git <span class="sort-arrow"></span></th>
+            <th class="sortable size-column" data-sort="size">Size <span class="sort-arrow"></span></th>
           </tr>
         </thead>
         <tbody id="results-body"></tbody>
@@ -104,28 +93,27 @@
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" width="40" height="40">
           <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        <p>No disposable artifacts found here.</p>
+        <p>No artifacts to show. Scan a folder or adjust your filters.</p>
       </div>
     </main>
 
     <footer>
+      <span id="selection-summary">Select artifacts to clean up</span>
+      <div class="cleanup-actions">
       <button id="trash-btn" class="btn-safe" disabled>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
         Move to Trash
       </button>
       <button id="archive-btn" class="btn-neutral" disabled>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 8H3v13h18V8zM1 3h22v5H1zM10 12h4"/></svg>
-        Archive then Delete
+        Archive
       </button>
       <button id="permanent-btn" class="btn-danger" disabled>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
-        Delete Permanently
+        Delete…
       </button>
-      <button id="restore-btn" class="btn-neutral">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-        Restore Archive
-      </button>
-      <span id="freed-total" class="freed-total"></span>
+      </div>
+      <span id="freed-total" class="freed-total" role="status"></span>
     </footer>
 
     <!-- Restore panel -->
@@ -167,14 +155,14 @@
       <div id="doctor-biggest" class="doctor-biggest"></div>
     </div>
     <div id="doctor-empty" class="empty-state hidden">
-      <p>Click "Run Doctor" to analyse the scanned folder.</p>
+      <p>Run Doctor to inspect the selected folder.</p>
     </div>
   </div>
 
   <!-- ── ANALYTICS TAB ── -->
   <div id="tab-stats" class="tab-panel hidden">
     <div class="toolbar">
-      <div class="summary">Historical reclaim telemetry and ecosystem breakdown.</div>
+      <div class="summary">Cleanup history and estimated space reclaimed.</div>
       <div class="analytics-actions">
         <div class="view-toggle" id="timeframe-toggle">
           <button class="toggle-btn active" data-period="daily">Daily (30d)</button>
@@ -188,16 +176,16 @@
       <div class="kpi-grid" id="kpi-grid"></div>
       <div class="analytics-grid">
         <div class="analytics-card">
-          <h3 id="timeseries-title">Reclaimed Space Over Time</h3>
+          <h3 id="timeseries-title">Space reclaimed</h3>
           <div id="stats-chart" class="stats-chart"></div>
         </div>
         <div class="analytics-card">
-          <h3>Ecosystem Share</h3>
+          <h3>By ecosystem</h3>
           <div id="stats-donut" class="stats-donut"></div>
         </div>
       </div>
       <div class="analytics-card">
-        <h3>Ecosystem Totals</h3>
+        <h3>Ecosystem totals</h3>
         <table class="doctor-table">
           <thead>
             <tr>
@@ -211,7 +199,7 @@
         </table>
       </div>
       <div class="analytics-card">
-        <h3>Recent Cleanup Activity</h3>
+        <h3>Recent cleanups</h3>
         <table class="doctor-table">
           <thead>
             <tr>
@@ -231,9 +219,11 @@
     </div>
   </div>
 
+  </div>
+
   <!-- Shared modal -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
-    <div class="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <h2 id="modal-title">Confirm delete</h2>
       <p id="modal-body"></p>
       <div class="modal-actions">

@@ -27,6 +27,7 @@ const viewFlatBtn = document.getElementById("view-flat");
 const viewGroupedBtn = document.getElementById("view-grouped");
 const modalBackdrop = document.getElementById("modal-backdrop");
 const modalBody = document.getElementById("modal-body");
+const modalTitle = document.getElementById("modal-title");
 const modalCancel = document.getElementById("modal-cancel");
 const modalConfirm = document.getElementById("modal-confirm");
 const toastStack = document.getElementById("toast-stack");
@@ -39,6 +40,11 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
     btn.classList.add("active");
+    document.querySelectorAll(".tab-btn").forEach(tab => tab.removeAttribute("aria-current"));
+    btn.setAttribute("aria-current", "page");
+    document.getElementById("page-title").textContent = {
+      scan: "Workspace", doctor: "Environment", stats: "Activity",
+    }[btn.dataset.tab];
     document.getElementById(`tab-${btn.dataset.tab}`).classList.remove("hidden");
 
     // Auto-load stats when switching to that tab.
@@ -62,6 +68,7 @@ function renderChips() {
     const chip = document.createElement("button");
     chip.className = `chip ${excludedKinds.has(kind) ? "" : "active"}`;
     chip.textContent = label;
+    chip.setAttribute("aria-pressed", String(!excludedKinds.has(kind)));
     chip.addEventListener("click", () => {
       if (excludedKinds.has(kind)) excludedKinds.delete(kind);
       else excludedKinds.add(kind);
@@ -235,7 +242,7 @@ function filteredSorted(list) {
 
 function keyFor(entry) { return entry.path; }
 
-function renderRow(entry) {
+function renderRow(entry, largestSize) {
   const row = document.createElement("tr");
   row.className = "entry-row";
 
@@ -243,6 +250,7 @@ function renderRow(entry) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = selected.has(keyFor(entry));
+  checkbox.setAttribute("aria-label", `Select ${entry.path}`);
   checkbox.addEventListener("change", () => {
     if (checkbox.checked) selected.add(keyFor(entry));
     else selected.delete(keyFor(entry));
@@ -253,6 +261,14 @@ function renderRow(entry) {
   const sizeCell = document.createElement("td");
   sizeCell.className = "size-cell";
   sizeCell.textContent = humanSize(entry.size_bytes);
+  const track = document.createElement("span");
+  track.className = "size-track";
+  track.setAttribute("aria-hidden", "true");
+  const fill = document.createElement("span");
+  fill.className = "size-fill";
+  fill.style.width = `${largestSize ? Math.max(1, entry.size_bytes / largestSize * 100) : 0}%`;
+  track.appendChild(fill);
+  sizeCell.appendChild(track);
 
   const pmCell = document.createElement("td");
   pmCell.innerHTML = badgeFor(entry);
@@ -274,10 +290,18 @@ function renderRow(entry) {
   }
 
   const pathCell = document.createElement("td");
-  pathCell.textContent = entry.path;
+  const separator = Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\"));
+  const name = document.createElement("span");
+  name.className = "artifact-name";
+  name.textContent = entry.path.slice(separator + 1) || entry.path;
+  const parent = document.createElement("span");
+  parent.className = "artifact-parent";
+  parent.textContent = entry.path.slice(0, separator) || entry.path;
+  pathCell.append(name, parent);
+  pathCell.title = entry.path;
   pathCell.className = "path-cell";
 
-  row.append(checkCell, sizeCell, pmCell, gitCell, pathCell);
+  row.append(checkCell, pathCell, pmCell, gitCell, sizeCell);
   return row;
 }
 
@@ -285,13 +309,14 @@ function render() {
   resultsBody.innerHTML = "";
   let total = 0;
   let shownCount = 0;
+  const largestSize = allVisibleEntries().reduce((largest, entry) => Math.max(largest, entry.size_bytes), 0);
 
   if (viewMode === "flat") {
     const list = filteredSorted(flatEntries);
     shownCount = list.length;
     list.forEach((e) => {
       total += e.size_bytes;
-      resultsBody.appendChild(renderRow(e));
+      resultsBody.appendChild(renderRow(e, largestSize));
     });
   } else {
     groups.forEach((group, gIdx) => {
@@ -318,11 +343,11 @@ function render() {
         render();
       });
       resultsBody.appendChild(headerRow);
-      if (!collapsed) groupEntries.forEach((e) => resultsBody.appendChild(renderRow(e)));
+      if (!collapsed) groupEntries.forEach((e) => resultsBody.appendChild(renderRow(e, largestSize)));
     });
   }
 
-  summary.textContent = `${shownCount} artifacts found · ${humanSize(total)} total`;
+  summary.textContent = `${shownCount} artifacts, ${humanSize(total)} on disk`;
   emptyState.classList.toggle("hidden", shownCount !== 0);
   resultsTable.classList.toggle("hidden", shownCount === 0);
 
@@ -342,6 +367,11 @@ function updateButtons() {
     }
   }
   const hasSelection = selected.size > 0;
+  const selectedBytes = visible.filter(entry => selected.has(keyFor(entry)))
+    .reduce((total, entry) => total + entry.size_bytes, 0);
+  document.getElementById("selection-summary").textContent = hasSelection
+    ? `${selected.size} selected, ${humanSize(selectedBytes)}`
+    : "Select artifacts to clean up";
   trashBtn.disabled = !hasSelection;
   archiveBtn.disabled = !hasSelection;
   permanentBtn.disabled = !hasSelection;
@@ -352,7 +382,8 @@ async function doScan() {
   if (!root) { showToast("Enter a folder to scan.", "error"); return; }
   spinner.classList.remove("hidden");
   scanBtn.disabled = true;
-  scanBtn.textContent = "Scanning...";
+  scanBtn.textContent = "Scanning…";
+  document.getElementById("scan-status").textContent = "Scanning folder";
   try {
     const [flat, grouped] = await Promise.all([
       invoke("scan_command", { root }),
@@ -363,12 +394,14 @@ async function doScan() {
     selected.clear();
     collapsedGroups.clear();
     render();
+    document.getElementById("scan-status").textContent = "Scan complete";
   } catch (e) {
+    document.getElementById("scan-status").textContent = "Scan failed";
     showToast(`Scan failed: ${e}`, "error");
   } finally {
     spinner.classList.add("hidden");
     scanBtn.disabled = false;
-    scanBtn.textContent = "Scan";
+    scanBtn.textContent = "Scan folder";
   }
 }
 
@@ -431,10 +464,16 @@ async function requestDelete(mode) {
     pendingMode = mode;
     pendingTargets = targets;
     modalBody.textContent = guidance.map((lines) => lines.join("\n")).join("\n\n");
+    modalBackdrop.dataset.mode = mode;
+    modalTitle.textContent = {
+      permanent: "Permanently delete artifacts?", trash: "Move artifacts to trash?",
+      archive: "Archive selected artifacts?",
+    }[mode];
     modalConfirm.textContent = {
       permanent: "Delete permanently", trash: "Move to trash", archive: "Archive then delete",
     }[mode];
     modalBackdrop.classList.remove("hidden");
+    modalCancel.focus();
   } catch (error) {
     if (generation === previewGeneration) showToast(`Cannot delete selection: ${error}`, "error");
   }
@@ -521,7 +560,7 @@ let activePeriod = "daily";
 function renderTimeseriesSvg(points, labelKey) {
   const chartDiv = document.getElementById("stats-chart");
   if (!points || points.length === 0) {
-    chartDiv.innerHTML = "<p class='restore-empty'>No reclaim telemetry recorded for this timeframe.</p>";
+    chartDiv.innerHTML = "<p class='restore-empty'>No cleanups recorded for this period.</p>";
     return;
   }
 
@@ -624,15 +663,15 @@ function renderStatsTimeframe() {
   if (activePeriod === "daily") {
     const cutoff = dateMinusDays(30);
     const recent = (cachedStatsData.daily || []).filter((d) => d.date >= cutoff);
-    titleEl.textContent = "Reclaimed Space Over Time (Last 30 Days)";
+    titleEl.textContent = "Space reclaimed (Last 30 Days)";
     renderTimeseriesSvg(recent, "date");
   } else if (activePeriod === "weekly") {
     const weeks = (cachedStatsData.weekly || []).slice(-12);
-    titleEl.textContent = "Reclaimed Space Over Time (Last 12 Weeks)";
+    titleEl.textContent = "Space reclaimed (Last 12 Weeks)";
     renderTimeseriesSvg(weeks, "period");
   } else {
     const months = (cachedStatsData.monthly || []).slice(-12);
-    titleEl.textContent = "Reclaimed Space Over Time (Last 12 Months)";
+    titleEl.textContent = "Space reclaimed (Last 12 Months)";
     renderTimeseriesSvg(months, "period");
   }
 }
@@ -642,10 +681,7 @@ async function loadStats() {
   const statsEmpty = document.getElementById("stats-empty");
 
   try {
-    const [data, daemonStatus] = await Promise.all([
-      invoke("stats_command"),
-      invoke("daemon_status_command").catch(() => ({ is_alive: false })),
-    ]);
+    const data = await invoke("stats_command");
     cachedStatsData = data;
 
     if (data.total_deletions === 0) {
@@ -664,25 +700,21 @@ async function loadStats() {
     const kpiGrid = document.getElementById("kpi-grid");
     kpiGrid.innerHTML = `
       <div class="kpi-card">
-        <div class="kpi-label">Estimated Reclaimed</div>
+        <div class="kpi-label">Estimated reclaimed</div>
         <div class="kpi-value">${escapeHtml(humanSize(data.total_freed_bytes))}</div>
         <div class="kpi-sub">${data.entries_without_estimate ? `${Number(data.entries_without_estimate)} older deletions have no estimate` : "Cumulative lifetime savings"}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Cleanup Actions</div>
+        <div class="kpi-label">Cleanups</div>
         <div class="kpi-value">${data.total_deletions}</div>
-        <div class="kpi-sub">Verified artifact excisions</div>
+        <div class="kpi-sub">Recorded deletions</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Top Ecosystem</div>
+        <div class="kpi-label">Largest ecosystem</div>
         <div class="kpi-value">${escapeHtml(topEco)}</div>
         <div class="kpi-sub">${escapeHtml(topEcoBytes)} freed</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Background Watcher</div>
-        <div class="kpi-value">${daemonStatus.is_alive ? "Active" : "Stopped"}</div>
-        <div class="kpi-sub">${daemonStatus.is_alive ? `PID ${daemonStatus.pid}` : "Click header pill to start"}</div>
-      </div>
+
     `;
 
     const ecoBody = document.getElementById("stats-eco-body");
@@ -796,6 +828,13 @@ modalConfirm.addEventListener("click", () => {
   if (mode) performDelete(mode, targets);
 });
 modalBackdrop.addEventListener("click", (e) => { if (e.target === modalBackdrop) closeModal(); });
+modalBackdrop.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeModal();
+  if (event.key === "Tab") {
+    event.preventDefault();
+    (event.target === modalCancel ? modalConfirm : modalCancel).focus();
+  }
+});
 
 document.getElementById("doctor-btn").addEventListener("click", runDoctor);
 document.getElementById("stats-btn").addEventListener("click", loadStats);
@@ -912,7 +951,7 @@ const watcherLabel = document.getElementById("watcher-label");
 function updateWatcherUi(status) {
   const alive = Boolean(status && status.is_alive);
   watcherPill.classList.toggle("active", alive);
-  watcherLabel.textContent = alive ? `Watcher: Active (${status.pid})` : "Watcher: Stopped";
+  watcherLabel.textContent = alive ? `Watcher on (${status.pid})` : "Watcher off";
 }
 
 async function refreshWatcherStatus() {

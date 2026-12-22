@@ -2,15 +2,16 @@
 
 ## Future work
 
-Updated December 21, 2026. Work is ordered by priority within each section.
+Updated December 22, 2026. Work is ordered by priority within each section.
 Completion requires the listed verification evidence. The earlier implementation
 and release notes are retained below as historical records.
 
 ### P0 — Finish distribution of v1.0.3
 
-- [ ] **Publish and verify npm v1.0.3**
+- [x] **Publish and verify npm v1.0.3**
   - npm publication is complete. The public registry lists v1.0.3 as latest
-    as of December 21. Fresh installation verification remains pending.
+    as of December 21. Fresh Linux installation and isolated-prefix uninstall
+    passed on December 21; the installed binary reported v1.0.3.
   - Publish the prepared wrapper with its script-approval instructions and scoped
     recovery command. Confirm the matching GitHub binary and checksum are public.
   - Verify a fresh installation with
@@ -120,6 +121,63 @@ and release notes are retained below as historical records.
   - Upgrade compatible dependencies and recheck platform-specific feature paths.
   - Done when each remaining advisory has current evidence and CI enforces the
     stated exception conditions.
+
+### v1.0.4 release preparation — December 22, 2026
+
+Workspace, CLI, GUI, npm, and lockfile versions are aligned at v1.0.4. All 192
+Rust tests, 23 JavaScript regressions, seven publication regressions, Rustfmt,
+warning-free Clippy, and the expanded packaged recovery check passed locally.
+The Linux GUI builds and stays running through an eight-second startup check
+without diagnostics. Browser checks verify selection, confirmation focus,
+keyboard cancellation, preferences at 820×560, theme switching, and layout.
+Hosted release verification and package publication are tracked by the v1.0.4
+release workflow.
+
+### Native installation and recovery — December 21–22, 2026
+
+- [x] Install published npm v1.0.3 into an isolated Linux prefix with its
+  postinstall script approved; confirm version and uninstall removes its wrapper
+  and downloaded binary.
+- [x] Install CLI through `install.sh --cli` into an isolated directory; verify
+  its checksum, man page, and version.
+- [x] Run recovery checks through both installed CLIs. Compare nested file
+  contents, including binary data, an empty file, Unicode names, and spaces.
+- [x] Verify archive preview preserves source files, archive removes the source,
+  restoration reproduces file contents, and an existing destination blocks
+  restoration while preserving both copies.
+- [x] Reject a corrupt archive without modifying existing files.
+- [x] Verify isolated Linux trash metadata and contents; recover files manually
+  using the recorded original path. OS file-manager restore interaction is pending.
+- [x] Check the published Linux CLI, AppImage, and Debian asset checksums.
+- [x] Smoke-launch the extracted Debian GUI and AppImage AppRun on Linux for
+  eight seconds without diagnostics. These are process-startup checks.
+- [ ] Complete Debian package-manager installation/removal verification in a
+  disposable Debian container; the repeated run stalled in dependency fetching
+  and was stopped without an installation result.
+- [ ] Verify direct AppImage launch on a host with working FUSE. This environment
+  rejected its mount with `Operation not permitted`; extracted AppRun started.
+- [ ] Exercise GUI scan, confirmation, cleanup, restore, and uninstall on native
+  Linux, Windows, and macOS hosts. Current GUI interaction checks use a mocked
+  Tauri bridge in a browser.
+
+`tests/packaged_cli.py` now preserves the expanded recovery checks for subsequent
+native CLI builds. Windows/macOS runs of the expanded checks remain pending.
+
+### GUI redesign — December 22, 2026
+
+- [x] Replace the crowded header and horizontal tabs with sidebar navigation and
+  a folder-focused workspace.
+- [x] Put artifact paths first, add proportional size bars and selection totals,
+  and move type filtering and preferences into expandable controls.
+- [x] Give backups persistent navigation and use action-specific confirmation
+  titles with recovery guidance, keyboard cancellation, and focus containment.
+- [x] Bundle Barlow fonts locally and support light/dark themes and accent choices.
+- [x] Browser checks cover scan, selection, cancellation without deletion,
+  grouping, filtering, backup discovery, Environment, Activity, and the 820×560
+  minimum window. The checks use sample data through a mocked Tauri bridge.
+- [ ] Verify the redesigned native GUI on supported operating systems. Linux
+  v1.0.4 debug build and an eight-second process-startup check passed. Full
+  native GUI interaction and Windows/macOS verification remain pending.
 
 ### Automation verification — December 21, 2026
 
