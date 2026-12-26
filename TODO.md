@@ -2,25 +2,33 @@
 
 ## Future work
 
-Updated December 22, 2026. Work is ordered by priority within each section.
+Updated December 26, 2026. Work is ordered by priority within each section.
 Completion requires the listed verification evidence. The earlier implementation
 and release notes are retained below as historical records.
 
 ### P0 — Finish distribution of v1.0.4
 
-- [ ] **Verify public npm v1.0.4 availability and installation**
-  - Maintainer reports publication completed. Public recheck on December 22 at 22:02 IST
-    still returns v1.0.3 for latest and HTTP 404 for the exact v1.0.4 version.
-  - Recheck after registry processing. Confirm v1.0.4 is available and tagged latest.
-  - Install into a fresh prefix with script approval and verify
-    `nodewipe --version` reports v1.0.4.
+- [x] **Publish npm v1.0.4**
+  - Public registry verification on December 26 returns v1.0.4 for both the
+    exact version and the latest tag.
 
-- [ ] **Verify the AUR v1.0.4 push**
-  - Maintainer reports the update completed. Public recheck on December 22 at 22:02 IST
-    still shows `1.0.3-1` in the AUR RPC and `pkgver=1.0.3` in PKGBUILD.
-  - The public master ref remains `5b6ce1a3f72c5a9a7e83f0fd9418b97c46d70b00`.
-  - Confirm the new commit reaches AUR master and the manifest checksum matches
-    the v1.0.4 Linux x64 release binary before marking complete.
+- [ ] **Verify a fresh npm v1.0.4 installation**
+  - An isolated-prefix installation with script approval reached postinstall on
+    December 26 but failed with `Download timed out` while fetching the GitHub
+    binary. Registry availability is verified.
+  - Retry on a working download connection; confirm the installed command reports
+    v1.0.4 and passes the packaged recovery checks before marking complete.
+
+- [x] **Verify the AUR v1.0.4 push**
+  - Public master is `2505334f3e6e615e622e33571e3f0fc3167480b6`.
+  - A fresh public Git checkout on December 26 confirms v1.0.4 in both
+    `PKGBUILD` and `.SRCINFO`.
+  - Their Linux x64 checksum matches the published v1.0.4 SHA256SUMS entry.
+  - Maintainer's `makepkg --verifysource` run passed before the push.
+
+- [ ] **Confirm AUR metadata refresh**
+  - AUR RPC still reports `1.0.3-1` on December 26 despite the verified Git update.
+  - Recheck the RPC version before announcing availability through AUR helpers.
 
 - [ ] **Complete the existing WinGet submission**
   - Continue [PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270),
@@ -35,8 +43,9 @@ and release notes are retained below as historical records.
 - [x] Install the v1.0.4 man page locally and verify its generated version header.
   - The AUR package generates its manual from the packaged binary.
 
-Previous v1.0.3 npm installation/uninstallation and AUR publication were verified.
-The v1.0.4 public distribution checks above remain pending.
+Previous v1.0.3 npm installation/uninstallation was verified. For v1.0.4,
+publication and source-manifest checks passed; the remaining runtime and metadata
+checks are listed above.
 
 ### P1 — Make the next release repeatable
 
