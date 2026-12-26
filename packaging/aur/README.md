@@ -1,7 +1,7 @@
 # Publishing nodewipe to AUR
 
 The AUR package is named `nodewipe`. It installs the prebuilt Linux x86_64
-binary. Version 1.0.1-1 was pushed in commit `5775099`.
+binary. Version 1.0.4-1 is public as of December 26, 2026, from commit `2505334`.
 
 ## Install or update
 
@@ -11,7 +11,7 @@ yay -S nodewipe
 
 ## Maintain the package
 
-Use the existing AUR checkout, or clone it once:
+The commands below use Bash. Use the existing AUR checkout, or clone it once:
 
 ```bash
 git clone ssh://aur@aur.archlinux.org/nodewipe.git
@@ -28,7 +28,7 @@ makepkg --verifysource
 makepkg
 git diff --check
 git add PKGBUILD .SRCINFO
-git commit -m "Update nodewipe to v1.0.1"
+git commit -m "Update nodewipe to v1.0.4"
 git push
 ```
 

@@ -17,8 +17,8 @@
   [![GitHub stars](https://img.shields.io/github/stars/KADHIRAVANEG/nodewipe?style=for-the-badge&color=eab308&logo=github)](https://github.com/KADHIRAVANEG/nodewipe/stargazers)
   [![Medium Story](https://img.shields.io/badge/Medium-Architecture_Deep_Dive-000000?style=for-the-badge&logo=medium&logoColor=white)](https://medium.com/@kadhiravanegk/reclaiming-80-gb-of-invisible-dev-bloat-building-nodewipe-in-rust-f0ab0f56024b?sharedUserId=kadhiravanegk)
   [![npm downloads](https://img.shields.io/npm/dt/@joker53/nodewipe?style=for-the-badge&color=22c55e&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
-  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.1-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
-  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.1-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
+  [![Homebrew](https://img.shields.io/badge/Homebrew-v1.0.4-f59e0b?style=for-the-badge&logo=homebrew&logoColor=white)](https://github.com/KADHIRAVANEG/homebrew-nodewipe)
+  [![Scoop](https://img.shields.io/badge/Scoop-v1.0.4-4a90e2?style=for-the-badge&logo=powershell&logoColor=white)](https://github.com/KADHIRAVANEG/scoop-nodewipe)
   [![Winget](https://img.shields.io/badge/Winget-submission_pending-0078d4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/KADHIRAVANEG/nodewipe/tree/main/packaging/winget)
   [![AUR](https://img.shields.io/aur/version/nodewipe?style=for-the-badge&color=1793d1&logo=arch-linux&logoColor=white&label=AUR)](https://aur.archlinux.org/packages/nodewipe)
   [![npm](https://img.shields.io/npm/v/@joker53/nodewipe?style=for-the-badge&color=cb3837&logo=npm)](https://www.npmjs.com/package/@joker53/nodewipe)
@@ -72,23 +72,20 @@
 ---
 
 <a id="installation"></a>
-## v1.0.1 release status
+## v1.0.4 release status
 
-The [v1.0.1 release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1)
-includes cleanup validation, recovery guidance, native platform fixes, stricter
-installer checksums, and verified release provenance.
+The [v1.0.4 release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.4)
+includes the redesigned desktop workspace, consistent cleanup history, JSON
+execution reports, and expanded archive/restore checks.
 
-| Channel | Availability as of December 7, 2026 |
-|---------|-------------------------------------|
-| GitHub downloads | v1.0.1 CLI binaries and desktop bundles, with SHA256SUMS |
-| crates.io | v1.0.1 for nodewipe and nodewipe-core |
-| Homebrew and Scoop | v1.0.1 manifests published |
-| AUR | v1.0.1-1 pushed; package listing metadata may take time to refresh |
-| npm | v1.0.0 remains published; v1.0.1 publication is pending |
-| Winget | v1.0.1 manifest prepared in release assets; registry submission remains pending |
-
-To install v1.0.1 now, use Cargo, Homebrew, Scoop, AUR, or GitHub downloads.
-The npm commands below install the version currently published on npm.
+| Channel | Availability verified December 26, 2026 |
+|---------|-----------------------------------------|
+| GitHub downloads | v1.0.4 CLI binaries and desktop installers, with SHA256SUMS and provenance |
+| crates.io | v1.0.4 for nodewipe and nodewipe-core |
+| Homebrew and Scoop | v1.0.4 manifests published |
+| AUR | v1.0.4-1 in the public package metadata |
+| npm | v1.0.4 published and tagged latest |
+| WinGet | v1.0.4 submitted in existing PR #486270; acceptance pending |
 
 ## Installation
 
@@ -101,7 +98,7 @@ Installs a lightweight shim that automatically fetches the matching native binar
 npx @joker53/nodewipe
 
 # Or install globally:
-npm install -g @joker53/nodewipe
+npm install -g @joker53/nodewipe --allow-scripts=@joker53/nodewipe
 ```
 
 ### 2. Homebrew (macOS & Linux)
@@ -231,7 +228,7 @@ nodewipe types
 Launching `nodewipe` with no arguments in a terminal opens the **Ratatui-powered interactive TUI**:
 
 <div align="center">
-  <img src="docs/screenshots/tui-main.png" alt="nodewipe interactive TUI overview" width="850">
+  <img src="../docs/screenshots/tui-main.png" alt="nodewipe interactive TUI overview" width="850">
 </div>
 
 ### TUI Keyboard Shortcuts
@@ -268,7 +265,7 @@ Launching `nodewipe` with no arguments in a terminal opens the **Ratatui-powered
 Press <kbd>P</kbd> at any time in the TUI to activate **Dry-Run Mode**. It calculates the exact amount of space you would free and verifies file access without deleting or moving anything:
 
 <div align="center">
-  <img src="docs/screenshots/tui-dryrun.png" alt="nodewipe TUI Dry-Run Simulation" width="850">
+  <img src="../docs/screenshots/tui-dryrun.png" alt="nodewipe TUI Dry-Run Simulation" width="850">
 </div>
 
 ---
@@ -569,7 +566,7 @@ nodewipe doctor ~
 ```
 
 <div align="center">
-  <img src="docs/screenshots/cli-doctor.png" alt="nodewipe doctor ecosystem analysis" width="850">
+  <img src="../docs/screenshots/cli-doctor.png" alt="nodewipe doctor ecosystem analysis" width="850">
 </div>
 
 ```text
@@ -602,19 +599,21 @@ nodewipe doctor ~
 <a id="desktop-gui"></a>
 ## Desktop GUI
 
-`nodewipe` includes an optional native desktop application built with **Tauri v2** and Vanilla JS for near-zero memory footprint:
+`nodewipe` includes an optional native desktop application built with **Tauri v2** and Vanilla JS:
 
 ```bash
 nodewipe gui
 ```
 
 <div align="center">
-  <img src="docs/screenshots/gui-overview.png" alt="nodewipe Desktop GUI Application" width="850">
+  <img src="../docs/screenshots/gui-overview.png" alt="nodewipe Desktop GUI Application" width="850">
 </div>
 
-* **Scan Tab**: Real-time path filtering, ecosystem filter chips, sortable columns, and collapsible monorepo tree view.
-* **Doctor Tab**: High-level ecosystem breakdown table and top disk hogs.
-* **Stats Tab**: Visual bar chart of historical savings over the last 30 days.
+* **Workspace** shows artifact names and parent paths, relative size bars, project grouping, filters, and selection totals.
+* **Environment** summarizes ecosystem usage through Doctor.
+* **Activity** shows recorded cleanups and estimated savings over time.
+* **Backups** lists archives available for recovery. Cleanup confirmations explain the selected action and recovery procedure.
+* **Preferences** includes light/dark appearance, accent choices, and system-tray behavior. Fonts are bundled for offline use.
 
 ---
 
@@ -715,7 +714,7 @@ nodewipe rules list                        # List active rules and catalog of 39
 nodewipe doctor ~                          # Run system-wide disk-hog analysis
 nodewipe stats                             # Lifetime savings breakdown and bar chart
 nodewipe types                             # List all supported artifact types & slugs
-nodewipe man --install                     # Install system man page (~/.local/share/man/man1/)
+nodewipe man --install                     # Install user man page (~/.local/share/man/man1/)
 nodewipe completions bash > ~/.local/share/bash-completion/completions/nodewipe
 nodewipe gui                               # Launch desktop GUI
 ```
@@ -813,7 +812,7 @@ flowchart TD
 
     CLI["<b>nodewipe-cli</b><br/>───────<br/>Interactive Ratatui TUI<br/>CLI Commands · Dry-Run Mode<br/>Headless JSON & CSV Exporter"]:::cli
 
-    GUI["<b>nodewipe-gui</b><br/>───────<br/>Tauri v2 Native Desktop App<br/>Interactive Scan / Doctor / Stats Tabs"]:::gui
+    GUI["<b>nodewipe-gui</b><br/>───────<br/>Tauri v2 Native Desktop App<br/>Workspace / Environment / Activity / Backups"]:::gui
 
     Config["<b>Config Files</b><br/>───────<br/>~/.config/nodewipe/config.toml<br/>.nodewipeignore"]:::config
 

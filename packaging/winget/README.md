@@ -1,7 +1,7 @@
 # WinGet package for nodewipe
 
 Continue the existing [WinGet PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270).
-It targets v1.0.3. Check the PR's validation results and accepted registry version
+It targets v1.0.4. Check the PR's validation results and accepted registry version
 before announcing WinGet availability.
 
 ## Generate release manifests

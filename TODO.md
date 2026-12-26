@@ -12,12 +12,12 @@ and release notes are retained below as historical records.
   - Public registry verification on December 26 returns v1.0.4 for both the
     exact version and the latest tag.
 
-- [ ] **Verify a fresh npm v1.0.4 installation**
-  - An isolated-prefix installation with script approval reached postinstall on
-    December 26 but failed with `Download timed out` while fetching the GitHub
-    binary. Registry availability is verified.
-  - Retry on a working download connection; confirm the installed command reports
-    v1.0.4 and passes the packaged recovery checks before marking complete.
+- [x] **Verify a fresh npm v1.0.4 installation**
+  - December 26 retry succeeded in an isolated global prefix with script approval.
+    The installer verified the binary checksum and the command reported v1.0.4.
+  - The installed binary passed scan, preview, archive, collision refusal,
+    restore, corrupt-archive refusal, Linux trash metadata, and file recovery.
+  - Uninstallation from the isolated prefix completed successfully.
 
 - [x] **Verify the AUR v1.0.4 push**
   - Public master is `2505334f3e6e615e622e33571e3f0fc3167480b6`.
@@ -26,9 +26,8 @@ and release notes are retained below as historical records.
   - Their Linux x64 checksum matches the published v1.0.4 SHA256SUMS entry.
   - Maintainer's `makepkg --verifysource` run passed before the push.
 
-- [ ] **Confirm AUR metadata refresh**
-  - AUR RPC still reports `1.0.3-1` on December 26 despite the verified Git update.
-  - Recheck the RPC version before announcing availability through AUR helpers.
+- [x] **Confirm AUR metadata refresh**
+  - AUR RPC reports `1.0.4-1` on December 26.
 
 - [ ] **Complete the existing WinGet submission**
   - Continue [PR #486270](https://github.com/microsoft/winget-pkgs/pull/486270),
@@ -43,9 +42,9 @@ and release notes are retained below as historical records.
 - [x] Install the v1.0.4 man page locally and verify its generated version header.
   - The AUR package generates its manual from the packaged binary.
 
-Previous v1.0.3 npm installation/uninstallation was verified. For v1.0.4,
-publication and source-manifest checks passed; the remaining runtime and metadata
-checks are listed above.
+The v1.0.4 npm publication, fresh Linux installation/recovery/uninstallation,
+AUR source manifests, and AUR metadata are verified. WinGet acceptance remains
+pending.
 
 ### P1 — Make the next release repeatable
 
@@ -138,6 +137,17 @@ checks are listed above.
   - Upgrade compatible dependencies and recheck platform-specific feature paths.
   - Done when each remaining advisory has current evidence and CI enforces the
     stated exception conditions.
+
+### Documentation refresh — December 26, 2026
+
+Updated the project, CLI, core, npm, package-manager, and GitHub Action READMEs
+and the website to v1.0.4 distribution status. Replaced the GUI screenshot with
+the current interface rendered using labeled sample data. Website checks cover
+release links, the npm script-approval command, screenshot preview, and mobile
+overflow. Updated the shared CLI description used by the generated manual to
+explain JSON execution, failure status, estimated savings, and recovery. The
+generated v1.0.4 manual was rebuilt, rendered with groff, and installed into the
+user man directory. Twelve CLI smoke tests and 23 JavaScript tests passed.
 
 ### v1.0.4 release preparation — December 22, 2026
 

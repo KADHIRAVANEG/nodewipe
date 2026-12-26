@@ -1,6 +1,6 @@
 # Scoop package for nodewipe
 
-The published bucket contains the v1.0.1 manifest.
+The published bucket contains the v1.0.4 manifest.
 
 ## Install
 
@@ -19,7 +19,7 @@ scoop update nodewipe
 ## Maintain the manifest
 
 Use the verified Scoop manifest from `nodewipe-packaging.tar.gz` in the
-[GitHub release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.1).
+[GitHub release](https://github.com/KADHIRAVANEG/nodewipe/releases/tag/v1.0.4).
 Copy it to `bucket/nodewipe.json` in the Scoop bucket repository and review its
 version, download URL, and SHA256 before committing.
 

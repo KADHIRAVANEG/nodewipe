@@ -25,7 +25,15 @@ pub const BANNER: &str = r#"
         "directories (node_modules, Python venvs, Rust target/, Java build output, Go caches,\n",
         "and more) and helps you delete them safely.\n\n",
         "Run without arguments to launch the interactive TUI. Use subcommands for\n",
-        "scriptable/headless operation."
+        "scriptable/headless operation.\n\n",
+        "Use reclaim --json for a preview. Add --yes to execute cleanup and receive\n",
+        "JSON results and errors. --dry-run always previews. Failed deletion attempts\n",
+        "return a nonzero exit status. Plan apply reports failures separately from skips.\n\n",
+        "Trash and snapshots report zero estimated savings. Compressed archives\n",
+        "subtract retained backup space. Use nodewipe restore PATH to restore an archive.\n",
+        "Restore refuses to overwrite an existing destination. OS trash is recovered\n",
+        "through your operating system's trash facility."
+
     ),
     before_help = BANNER,
     after_help = "Full documentation: https://github.com/KADHIRAVANEG/nodewipe"

@@ -18,6 +18,8 @@ Rust toolchain needed) and runs the interactive scanner.
 
 ## Publication status
 
+Version 1.0.4 is published and tagged latest as of December 26, 2026.
+
 The npm package version selects the matching native binary from GitHub releases. Check the published version before installation.
 
 ```bash

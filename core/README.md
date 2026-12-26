@@ -12,7 +12,7 @@ The core scanning, block calculation, and excision engine powering [nodewipe](ht
 Add to your `Cargo.toml`:
 ```toml
 [dependencies]
-nodewipe-core = "1.0.1"
+nodewipe-core = "1.0.4"
 ```
 
 For full documentation, visit [github.com/KADHIRAVANEG/nodewipe](https://github.com/KADHIRAVANEG/nodewipe).

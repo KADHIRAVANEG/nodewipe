@@ -2,7 +2,7 @@
 
 Official Homebrew tap for [nodewipe](https://github.com/KADHIRAVANEG/nodewipe) — Find and reclaim gigabytes of disk space from stray developer artifacts across 25+ ecosystems.
 
-The published tap contains the v1.0.1 formula.
+The published tap contains the v1.0.4 formula.
 
 ## Installation
 
