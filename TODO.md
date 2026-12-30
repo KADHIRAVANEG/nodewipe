@@ -2,7 +2,7 @@
 
 ## Future work
 
-Updated December 26, 2026. Work is ordered by priority within each section.
+Updated December 30, 2026. Work is ordered by priority within each section.
 Completion requires the listed verification evidence. The earlier implementation
 and release notes are retained below as historical records.
 
@@ -116,10 +116,26 @@ pending.
 
 ### P2 — Complete runtime coverage
 
-- [ ] **Exercise packaged GUI installation and uninstallation**
-  - Test Windows, macOS, and Linux packages on disposable native hosts.
-  - Verify launch, scan, confirmation, trash, archive, restore, and uninstall.
-  - Record platform, package version, commands, and observed results.
+- [x] **Verify Linux packaged GUI cleanup and recovery**
+  - Verified v1.0.4 Debian asset checksum and drove its extracted GTK executable
+    on the CachyOS Linux x86_64 desktop through AT-SPI accessibility.
+  - Real app controls passed scan, confirmation, cancellation, archive creation,
+    backup discovery, restore, overwrite refusal, and OS trash movement.
+  - Compared nested binary, empty, and Unicode-named file contents after restore.
+    Checked trash metadata, manual file recovery, and exactly-once history.
+  - Reproduce with `python3 tests/native_gui_recovery.py /path/to/nodewipe-gui`.
+    Requires PyGObject, Atspi 2.0, and an active Linux desktop.
+
+- [x] **Verify Debian GUI package installation and removal**
+  - Installed v1.0.4 with apt and normal dependency resolution in a disposable
+    Debian trixie x86_64 container.
+  - Confirmed package version, executable, and desktop entry. Removed the package
+    with dpkg and confirmed both installed files were removed.
+
+- [ ] **Verify Windows and macOS GUI installation and recovery**
+  - On native hosts, verify install, launch, scan, confirmation, trash, archive,
+    restore, and uninstall. Record package versions and observed results.
+  - These interactive native environments are unavailable in this session.
 
 - [ ] **Verify daemon lifecycle on native hosts**
   - Exercise start, status, restart, stale process records, and stop on supported
@@ -137,6 +153,32 @@ pending.
   - Upgrade compatible dependencies and recheck platform-specific feature paths.
   - Done when each remaining advisory has current evidence and CI enforces the
     stated exception conditions.
+
+### Native GUI verification — December 30, 2026
+
+The published `nodewipe_1.0.4_amd64.deb` matched its SHA256SUMS entry.
+`tests/native_gui_recovery.py` passed against its extracted native executable
+using the host GTK/WebKit process, real Tauri commands, X11, and software
+rendering. Every project, application configuration file, and data file used by
+the check was isolated in a temporary directory. The process was stopped and the
+test files were removed after verification.
+
+The native flow verified recovery guidance before confirmation, cancellation
+without mutation, archive creation, GUI backup discovery and restore, refusal
+to overwrite existing files, and movement into OS trash. Archive restoration
+and manual recovery from trash reproduced nested binary, empty, and
+Unicode-named files. Successful archive/trash operations produced exactly two
+history records.
+
+A separate disposable Debian trixie container passed apt installation with
+dependencies, package-version/file checks, dpkg removal, and verification that
+the installed executable and desktop entry were removed. Container teardown
+completed. Native GUI interaction ran on the Linux host.
+
+Windows/macOS GUI interaction, desktop-file-manager trash restoration, direct
+FUSE-mounted AppImage launch, and normal GPU/Wayland rendering remain unverified.
+The test helper uses the current desktop accessibility session and requires
+PyGObject plus Atspi 2.0. It does not mock the Tauri bridge.
 
 ### Documentation refresh — December 26, 2026
 
@@ -178,14 +220,13 @@ release workflow.
 - [x] Check the published Linux CLI, AppImage, and Debian asset checksums.
 - [x] Smoke-launch the extracted Debian GUI and AppImage AppRun on Linux for
   eight seconds without diagnostics. These are process-startup checks.
-- [ ] Complete Debian package-manager installation/removal verification in a
-  disposable Debian container; the repeated run stalled in dependency fetching
-  and was stopped without an installation result.
+- [x] Complete Debian package-manager installation/removal verification. The
+  December 30 retry passed apt installation and dpkg removal in Debian trixie.
 - [ ] Verify direct AppImage launch on a host with working FUSE. This environment
   rejected its mount with `Operation not permitted`; extracted AppRun started.
-- [ ] Exercise GUI scan, confirmation, cleanup, restore, and uninstall on native
-  Linux, Windows, and macOS hosts. Current GUI interaction checks use a mocked
-  Tauri bridge in a browser.
+- [x] Exercise the real packaged Linux GUI through its controls, including
+  cleanup and archive recovery. December 30 verification uses GTK accessibility.
+- [ ] Complete the corresponding Windows/macOS GUI workflows on native hosts.
 
 `tests/packaged_cli.py` now preserves the expanded recovery checks for subsequent
 native CLI builds. Windows/macOS runs of the expanded checks remain pending.
@@ -202,9 +243,9 @@ native CLI builds. Windows/macOS runs of the expanded checks remain pending.
 - [x] Browser checks cover scan, selection, cancellation without deletion,
   grouping, filtering, backup discovery, Environment, Activity, and the 820×560
   minimum window. The checks use sample data through a mocked Tauri bridge.
-- [ ] Verify the redesigned native GUI on supported operating systems. Linux
-  v1.0.4 debug build and an eight-second process-startup check passed. Full
-  native GUI interaction and Windows/macOS verification remain pending.
+- [ ] Verify the redesigned native GUI on all supported operating systems. The
+  packaged Linux GUI recovery flow passed December 30. Windows/macOS GUI
+  interaction remains pending.
 
 ### Automation verification — December 21, 2026
 
