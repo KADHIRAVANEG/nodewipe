@@ -1,0 +1,46 @@
+name: Native packaged GUI verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [verification/native-gui-platforms]
+    paths:
+      - '.github/workflows/native-gui.yml'
+      - 'tests/native_gui/**'
+
+permissions:
+  contents: read
+
+jobs:
+  packaged-gui:
+    name: GUI (${{ matrix.os }}, ${{ matrix.installer }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            installer: msi
+          - os: windows-latest
+            installer: nsis
+          - os: macos-latest
+            installer: dmg
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile macOS accessibility helper
+        if: runner.os == 'macOS'
+        run: swiftc tests/native_gui/macos.swift -o "$RUNNER_TEMP/native-gui-accessibility"
+      - name: Verify installation, native recovery and removal
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tests/native_gui/verify.py --tag v1.0.4 --installer ${{ matrix.installer }} --output native-gui-results
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-gui-${{ matrix.installer }}
+          path: |
+            native-gui-results/*.json
+            native-gui-results/*.log
+          if-no-files-found: warn
