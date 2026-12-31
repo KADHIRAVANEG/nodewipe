@@ -130,14 +130,23 @@ def recovery(binary, output):
             wait_for(lambda: not artifact.exists(), "archive execution")
             backup = wait_for(lambda: next(workspace.glob("*backup*"), None), "backup")
             ui.press(identifier="restore-btn", name="Backups")
-            ui.press(name="Restore")
-            wait_for(lambda: artifact.exists(), "restored directory")
-            assert contents(artifact) == expected
-            wait_for(lambda: "Restored to" in ui.text(), "restore completion")
-
+            # Snapshot restores rename the backup into place; compressed
+            # restores retain it. Test collision refusal before either restore.
+            artifact.mkdir()
+            sentinel = artifact / "existing.txt"
+            sentinel.write_bytes(b"Preserve this existing destination.")
+            collision = contents(artifact)
             ui.press(name="Restore")
             wait_for(lambda: "refusing to restore" in ui.text().lower(), "overwrite refusal")
-            assert contents(artifact) == expected and backup.exists()
+            assert contents(artifact) == collision and backup.exists()
+            sentinel.unlink()
+            artifact.rmdir()
+
+            ui.press(name="Restore")
+            wait_for(lambda: artifact.exists(), "restored directory")
+            wait_for(lambda: contents(artifact) == expected, "restored file contents")
+            wait_for(lambda: "Restored to" in ui.text(), "restore completion")
+
             ui.press(identifier="restore-close", name="Close")
 
             scan_and_select()
@@ -272,7 +281,7 @@ def verify(args):
                 report["removal_error"] = str(error)
         (output / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
-    if report.get("error") or report["removal"] != "passed" or report["gui_recovery"]["status"] == "failed":
+    if report.get("error") or report["removal"] != "passed" or report["gui_recovery"]["status"] != "passed":
         return 1
     return 0
 
