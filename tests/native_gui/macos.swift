@@ -61,24 +61,42 @@ do {
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         guard result == .success else { respond(["error": "AXPress failed: \(result.rawValue)"], code: 1) }
     } else if operation == "set" {
-        NSRunningApplication(processIdentifier: process)?.activate(options: [.activateIgnoringOtherApps])
-        let result = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        guard result == .success else { respond(["error": "AXFocus failed: \(result.rawValue)"], code: 1) }
-        let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
-        down.flags = .maskCommand
-        down.post(tap: .cghidEventTap)
-        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)!
-        up.flags = .maskCommand
-        up.post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.1)
-        let units = Array((request["value"] as! String).utf16)
-        let typed = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
-        units.withUnsafeBufferPointer { typed.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress!) }
-        typed.post(tap: .cghidEventTap)
-        Thread.sleep(forTimeInterval: 0.1)
-        let actual = attribute(element, "AXValue") as? String ?? ""
-        guard actual == request["value"] as! String else {
-            respond(["error": "Folder edit did not persist: \(actual)"], code: 1)
+        let app = NSRunningApplication(processIdentifier: process)
+        let activated = app?.activate(options: [.activateIgnoringOtherApps]) ?? false
+        if let window = (attribute(root, "AXWindows") as? [AXUIElement])?.first {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        Thread.sleep(forTimeInterval: 0.5)
+        let focused = AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        let value = request["value"] as! String
+        let set = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString)
+        Thread.sleep(forTimeInterval: 0.3)
+        var actual = attribute(element, "AXValue") as? String ?? ""
+        if actual != value {
+            let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+            down.flags = .maskCommand
+            down.post(tap: .cgSessionEventTap)
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)!
+            up.flags = []
+            up.post(tap: .cgSessionEventTap)
+            Thread.sleep(forTimeInterval: 0.2)
+            let units = Array(value.utf16)
+            for keyDown in [true, false] {
+                let typed = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)!
+                typed.flags = []
+                units.withUnsafeBufferPointer { typed.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress!) }
+                typed.post(tap: .cgSessionEventTap)
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+            actual = attribute(element, "AXValue") as? String ?? ""
+        }
+        guard actual == value else {
+            respond(["error": "Folder edit did not persist", "actual": actual,
+                     "role": attribute(element, "AXRole") as? String ?? "",
+                     "identifier": attribute(element, "AXDOMIdentifier") as? String ?? "",
+                     "activated": activated, "active": app?.isActive ?? false,
+                     "focusResult": focused.rawValue, "setResult": set.rawValue,
+                     "focused": attribute(element, "AXFocused") as? Bool ?? false], code: 1)
         }
     }
     respond(["ok": true, "name": text(element)])
