@@ -40,18 +40,21 @@ do {
     }
     let identifier = request["identifier"] as? String
     let name = request["name"] as? String
-    let element = elements.first { element in
-        if let identifier = identifier {
-            if attribute(element, "AXDOMIdentifier") as? String == identifier ||
-               attribute(element, "AXIdentifier") as? String == identifier { return true }
-        }
-        if let name = name {
-            return ["AXTitle", "AXDescription", "AXValue"].contains {
-                attribute(element, $0) as? String == name
-            }
-        }
-        return false
+    // Labels may share a field's accessible name. Prefer DOM identity, then
+    // restrict name matching to editable fields for a value change.
+    let identified = elements.first { element in
+        guard let identifier = identifier else { return false }
+        return attribute(element, "AXDOMIdentifier") as? String == identifier ||
+               attribute(element, "AXIdentifier") as? String == identifier
     }
+    let named = elements.first { element in
+        if operation == "set" && attribute(element, "AXRole") as? String != "AXTextField" { return false }
+        guard let name = name else { return false }
+        return ["AXTitle", "AXDescription", "AXValue"].contains {
+            attribute(element, $0) as? String == name
+        }
+    }
+    let element = identified ?? named
     guard let element = element else { respond(["error": "Control unavailable"], code: 1) }
     if operation == "press" {
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)

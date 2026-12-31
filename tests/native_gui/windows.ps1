@@ -44,6 +44,13 @@ try {
             $_.Current.Name -ceq $request.name
         } | Select-Object -First 1
     }
+    if ($request.operation -eq "press" -and $request.name -and
+        (-not $element -or $element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text)) {
+        $element = $elements | Where-Object {
+            $_.Current.Name -ceq $request.name -and
+            $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text
+        } | Select-Object -First 1
+    }
     if (-not $element) { throw "Control unavailable: $($request.identifier) $($request.name)" }
 
     switch ($request.operation) {
@@ -53,8 +60,10 @@ try {
                 $pattern.Invoke()
             } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
                 $pattern.Toggle()
+            } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pattern)) {
+                $pattern.DoDefaultAction()
             } else {
-                throw "Control has no Invoke or Toggle pattern"
+                throw "Control has no action pattern: $($element.Current.ControlType.ProgrammaticName)"
             }
             @{ok = $true} | ConvertTo-Json -Compress
         }
