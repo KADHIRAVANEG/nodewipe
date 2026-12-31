@@ -44,12 +44,19 @@ try {
             $_.Current.Name -ceq $request.name
         } | Select-Object -First 1
     }
-    if ($request.operation -eq "press" -and $request.name -and
-        (-not $element -or $element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text)) {
-        $element = $elements | Where-Object {
-            $_.Current.Name -ceq $request.name -and
-            $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text
+    if ($request.operation -eq "press") {
+        $candidates = @($elements | Where-Object {
+            ($request.identifier -and $_.Current.AutomationId -ceq $request.identifier) -or
+            ($request.name -and $_.Current.Name -ceq $request.name)
+        })
+        $element = $candidates | Where-Object {
+            $candidatePattern = $null
+            $_.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$candidatePattern) -or
+            $_.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$candidatePattern)
         } | Select-Object -First 1
+        if (-not $element) {
+            throw "No actionable match: $(($candidates | ForEach-Object { $_.Current.ControlType.ProgrammaticName }) -join ', ')"
+        }
     }
     if (-not $element) { throw "Control unavailable: $($request.identifier) $($request.name)" }
 
@@ -60,8 +67,6 @@ try {
                 $pattern.Invoke()
             } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
                 $pattern.Toggle()
-            } elseif ($element.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pattern)) {
-                $pattern.DoDefaultAction()
             } else {
                 throw "Control has no action pattern: $($element.Current.ControlType.ProgrammaticName)"
             }

@@ -73,6 +73,8 @@ class NativeUI:
             response = json.loads(result.stdout.strip())
         except json.JSONDecodeError as error:
             raise RuntimeError(f"Accessibility helper failed: {result.stdout} {result.stderr}") from error
+        with (self.output / "driver.log").open("a", encoding="utf-8") as log:
+            log.write(json.dumps(dict(request=payload, response=response))[:3000] + "\n")
         if response.get("blocked"):
             raise AccessibilityBlocked(response["error"])
         if result.returncode or response.get("error"):
