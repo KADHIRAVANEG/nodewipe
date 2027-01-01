@@ -622,7 +622,7 @@ nodewipe gui
 * **Environment** summarizes ecosystem usage through Doctor.
 * **Activity** shows recorded cleanups and estimated savings over time.
 * **Backups** lists archives available for recovery. Cleanup confirmations explain the selected action and recovery procedure.
-* **Preferences** includes light/dark appearance, accent choices, and system-tray behavior. Fonts are bundled for offline use.
+* **Preferences** controls system-tray behavior. The GUI uses a black and gray dark appearance with bundled fonts for offline use.
 
 ---
 
