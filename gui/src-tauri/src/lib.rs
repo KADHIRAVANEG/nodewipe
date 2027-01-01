@@ -34,8 +34,8 @@ pub struct GuiPreferences {
 impl Default for GuiPreferences {
     fn default() -> Self {
         Self {
-            theme: "system".to_string(),
-            accent: "cobalt".to_string(),
+            theme: "dark".to_string(),
+            accent: "gray".to_string(),
             minimize_to_tray: true,
         }
     }
@@ -43,14 +43,9 @@ impl Default for GuiPreferences {
 
 impl GuiPreferences {
     fn sanitized(mut self) -> Self {
-        self.theme = match self.theme.as_str() {
-            "dark" | "light" | "system" => self.theme,
-            _ => "system".to_string(),
-        };
-        self.accent = match self.accent.as_str() {
-            "cobalt" | "emerald" | "amber" | "violet" => self.accent,
-            _ => "cobalt".to_string(),
-        };
+        // Keep the fields for preferences written by older releases.
+        self.theme = "dark".to_string();
+        self.accent = "gray".to_string();
         self
     }
 }
@@ -524,8 +519,8 @@ mod tests {
         assert!(saved.is_ok());
 
         let loaded = load_prefs_from_path(&path);
-        assert_eq!(loaded.theme, "system");
-        assert_eq!(loaded.accent, "cobalt");
+        assert_eq!(loaded.theme, "dark");
+        assert_eq!(loaded.accent, "gray");
         assert!(!loaded.minimize_to_tray);
 
         let dark = GuiPreferences {
@@ -535,7 +530,9 @@ mod tests {
         };
         save_prefs_to_path(&path, &dark).unwrap();
         let reloaded = load_prefs_from_path(&path);
-        assert_eq!(reloaded, dark);
+        assert_eq!(reloaded.theme, "dark");
+        assert_eq!(reloaded.accent, "gray");
+        assert!(reloaded.minimize_to_tray);
     }
 
     #[test]

@@ -286,7 +286,7 @@ function renderRow(entry, largestSize) {
     gitCell.innerHTML = gitHtml;
   } else {
     gitCell.textContent = "—";
-    gitCell.style.color = "var(--text-muted, #71717a)";
+    gitCell.style.color = "var(--muted)";
   }
 
   const pathCell = document.createElement("td");
@@ -893,23 +893,13 @@ document.querySelectorAll("#timeframe-toggle .toggle-btn").forEach((btn) => {
   });
 });
 
-// ── Theme & Accent Engine ─────────────────────────────────────────────────────
+// ── Preferences ───────────────────────────────────────────────────────────────
 
-const themeSelect = document.getElementById("theme-select");
-const accentSelect = document.getElementById("accent-select");
 const trayMinimizeCheckbox = document.getElementById("tray-minimize-checkbox");
-const systemColorSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+let currentPrefs = { theme: "dark", accent: "gray", minimize_to_tray: true };
 
-let currentPrefs = { theme: "system", accent: "cobalt", minimize_to_tray: true };
-
-function applyThemeAndAccent(prefs) {
-  const resolvedTheme = prefs.theme === "system"
-    ? (systemColorSchemeQuery.matches ? "dark" : "light")
-    : prefs.theme;
-  document.documentElement.setAttribute("data-theme", resolvedTheme);
-  document.documentElement.setAttribute("data-accent", prefs.accent || "cobalt");
-  themeSelect.value = prefs.theme || "system";
-  accentSelect.value = prefs.accent || "cobalt";
+function applyPreferences(prefs) {
+  document.documentElement.setAttribute("data-theme", "dark");
   trayMinimizeCheckbox.checked = prefs.minimize_to_tray !== false;
 }
 
@@ -921,22 +911,6 @@ async function persistPrefs() {
     showToast(`Failed to save preferences: ${e}`, "error");
   }
 }
-
-systemColorSchemeQuery.addEventListener("change", () => {
-  if (currentPrefs.theme === "system") applyThemeAndAccent(currentPrefs);
-});
-
-themeSelect.addEventListener("change", () => {
-  currentPrefs.theme = themeSelect.value;
-  applyThemeAndAccent(currentPrefs);
-  persistPrefs();
-});
-
-accentSelect.addEventListener("change", () => {
-  currentPrefs.accent = accentSelect.value;
-  applyThemeAndAccent(currentPrefs);
-  persistPrefs();
-});
 
 trayMinimizeCheckbox.addEventListener("change", () => {
   currentPrefs.minimize_to_tray = trayMinimizeCheckbox.checked;
@@ -989,16 +963,16 @@ try {
   const cached = JSON.parse(localStorage.getItem("nodewipe_gui_prefs") || "null");
   if (cached) {
     currentPrefs = cached;
-    applyThemeAndAccent(currentPrefs);
+    applyPreferences(currentPrefs);
   }
 } catch (_) { /* ignore */ }
 
 invoke("load_gui_prefs_command")
   .then((prefs) => {
     currentPrefs = prefs;
-    applyThemeAndAccent(currentPrefs);
+    applyPreferences(currentPrefs);
   })
-  .catch(() => applyThemeAndAccent(currentPrefs));
+  .catch(() => applyPreferences(currentPrefs));
 
 invoke("home_dir_command").then((home) => { rootInput.value = home; });
 refreshWatcherStatus();
